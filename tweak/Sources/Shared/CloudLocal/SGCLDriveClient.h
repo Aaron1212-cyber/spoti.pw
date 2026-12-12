@@ -9,6 +9,7 @@ enum { SGCLErrorSignedOut = 1, SGCLErrorAPI = 2, SGCLErrorCancelled = 3 };
 @property (nonatomic, copy) NSString *mimeType;
 @property (nonatomic, copy) NSString *targetIdentifier; // populated for Drive shortcuts
 @property (nonatomic, copy) NSString *targetMimeType;   // populated for Drive shortcuts
+@property (nonatomic, copy) NSString *thumbnailURL;      // Drive-generated preview/cover, when available
 @property (nonatomic, readonly) BOOL isAudio;
 @property (nonatomic) long long size;            // -1 unknown
 @property (nonatomic, strong) NSDate *modified;
