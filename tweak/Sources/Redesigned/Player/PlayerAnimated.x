@@ -708,6 +708,7 @@ static void spotifyVideo(id owner, BOOL attached) {
 %ctor {
     if (!SGRedesignedUI()) return;
     %init;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     sg_found = [NSMutableDictionary dictionary];
     sg_looking = [NSMutableSet set];
     [center addObserverForName:SGTrackCustomizationDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
@@ -717,7 +718,6 @@ static void spotifyVideo(id owner, BOOL attached) {
     }];
     sg_watcher = [SGRPlayerAnimatedWatcher new];
     SGAddPlayerStateObserver(sg_watcher);
-    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     sg_picked = SGRPlayerBackgroundStyle() == SGRPlayerBackgroundAnimated;
     [center addObserverForName:SGRPlayerBackgroundDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         sg_picked = SGRPlayerBackgroundStyle() == SGRPlayerBackgroundAnimated;

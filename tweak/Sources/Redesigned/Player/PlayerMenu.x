@@ -681,13 +681,13 @@ static void openTrackVideoPicker(SGRPlayerMenuTakeover *t) {
  UIDocumentPickerViewController *p=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeMovie,UTTypeVideo] asCopy:YES]; p.delegate=d; p.allowsMultipleSelection=NO; [player presentViewController:p animated:YES completion:nil];
  });
 }
-static UIAction *trackVideoAction(SGRPlayerMenuTakeover *t) {
+static UIMenuElement *trackVideoAction(SGRPlayerMenuTakeover *t) {
  NSString *uri=SGURIString(SGPlayerState().track.URI); BOOL assigned=SGTrackCustomizationVideoURL(uri)!=nil; __weak SGRPlayerMenuTakeover *weak=t;
  UIAction *choose=[UIAction actionWithTitle:assigned?@"Replace custom video…":@"Set custom video…" image:nil identifier:nil handler:^(UIAction *sender){pick(weak,^(SGRPlayerMenuTakeover *strong){openTrackVideoPicker(strong);});}];
  if(!assigned)return choose;
  UIAction *remove=[UIAction actionWithTitle:@"Remove custom video" image:nil identifier:nil handler:^(UIAction *sender){pick(weak,^(SGRPlayerMenuTakeover *strong){NSString *current=SGURIString(SGPlayerState().track.URI);finish(strong,@"Remove custom video",^{SGTrackCustomizationRemoveVideo(current);});});}];
  remove.attributes=UIMenuElementAttributesDestructive;
- return (UIAction *)[UIMenu menuWithTitle:@"Custom video" image:nil identifier:nil options:0 children:@[choose,remove]];
+ return [UIMenu menuWithTitle:@"Custom video" image:nil identifier:nil options:0 children:@[choose,remove]];
 }
 
 #pragma mark building the menu
