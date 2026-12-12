@@ -5,6 +5,7 @@
 #import "Shared/CloudLocal/SGCLDriveClient.h"
 #import "Shared/CloudLocal/SGCLDownloadManager.h"
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 
 @interface SGCLBrowserController : UIViewController <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
 @property(nonatomic, copy) NSString *folderID;
@@ -212,7 +213,7 @@ static void SGCLOpenBrowser(UIButton *sender) {
     [presenter presentViewController:nav animated:YES completion:nil];
 }
 
-static void SGCLInstallLibraryButton(UIView *page) {
+@interface SGCLLibraryButtonTarget : NSObject\n+ (instancetype)shared;\n- (void)open:(UIButton *)sender;\n@end\n\n@implementation SGCLLibraryButtonTarget\n+ (instancetype)shared { static SGCLLibraryButtonTarget *t; static dispatch_once_t once; dispatch_once(&once, ^{ t = [SGCLLibraryButtonTarget new]; }); return t; }\n- (void)open:(UIButton *)sender { SGCLOpenBrowser(sender); }\n@end\n\nstatic void SGCLInstallLibraryButton(UIView *page) {
     UIView *header = nil;
     for (UIView *v in page.subviews) {
         if ([NSStringFromClass(v.class) containsString:@"YourLibraryHeaderView"]) { header = v; break; }
