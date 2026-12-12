@@ -191,13 +191,13 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         if (status.state == SGCLDownloadRunning) {
             cell.detailLabel.text = status.progress >= 0 ? [NSString stringWithFormat:@"Downloading… %.0f%%", status.progress * 100] : @"Downloading…";
         } else if (status.state == SGCLDownloadDone) {
-            cell.detailLabel.text = [SGCLDownloadManager.shared canRemoveDownloadedItem:item] ? @"In Spotify Local Files · auto-removes in 5 days" : @"Available in Spotify Local Files";
+            cell.detailLabel.text = [SGCLDownloadManager.shared canRemoveDownloadedItem:item] ? @"In Spotify Local Files · auto-removes after 5 days" : @"Available in Spotify Local Files";
             cell.accessoryType = UITableViewCellAccessoryCheckmark;
         } else {
             cell.detailLabel.text = item.size > 0 ? [NSByteCountFormatter stringFromByteCount:item.size countStyle:NSByteCountFormatterCountStyleFile] : @"Audio file";
         }
     }
-    UIImage *cached = SGCLArtworkCache()[item.identifier];
+    UIImage *cached = [SGCLArtworkCache() objectForKey:item.identifier];
     if (cached) {
         cell.coverView.image = cached;
     } else if (!item.isFolder && item.thumbnailURL.length) {
@@ -210,7 +210,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
                     if (downloadError || !data.length) return;
                     UIImage *artwork = [UIImage imageWithData:data];
                     if (!artwork) return;
-                    SGCLArtworkCache()[item.identifier] = artwork;
+                    [SGCLArtworkCache() setObject:artwork forKey:item.identifier];
                     dispatch_async(dispatch_get_main_queue(), ^{
                         SGCLDriveCell *current = weakCell;
                         if ([current.representedIdentifier isEqualToString:item.identifier]) current.coverView.image = artwork;
