@@ -211,11 +211,16 @@ static NSString *SGCLSHA256Base64URL(NSString *input) {
         // Search: audio mime types only, name contains query
         q = [NSString stringWithFormat:@"(mimeType contains 'audio/' or mimeType = 'application/vnd.google-apps.folder') and name contains '%@' and trashed = false",
              [query stringByReplacingOccurrencesOfString:@"'" withString:@"\\'"]];
+    } else if (!folderID.length) {
+        // The root listing in Drive does not include items shared directly with the
+        // account. Include those as well so shared folders are visible at the top level.
+        q = @"('root' in parents or sharedWithMe = true) and trashed = false";
     } else {
-        NSString *parent = folderID.length ? folderID : @"root";
-        q = [NSString stringWithFormat:@"'%@' in parents and trashed = false", parent];
+        q = [NSString stringWithFormat:@"'%@' in parents and trashed = false", folderID];
     }
     [items addObject:[NSURLQueryItem queryItemWithName:@"q" value:q]];
+    [items addObject:[NSURLQueryItem queryItemWithName:@"includeItemsFromAllDrives" value:@"true"]];
+    [items addObject:[NSURLQueryItem queryItemWithName:@"supportsAllDrives" value:@"true"]];
     [items addObject:[NSURLQueryItem queryItemWithName:@"fields" value:@"nextPageToken,files(id,name,mimeType,size,modifiedTime)"]] ;
     [items addObject:[NSURLQueryItem queryItemWithName:@"pageSize" value:@"100"]];
     [items addObject:[NSURLQueryItem queryItemWithName:@"orderBy" value:@"folder,name_natural"]];
