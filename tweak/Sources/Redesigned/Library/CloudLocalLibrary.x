@@ -193,32 +193,59 @@
 @end
 
 static char kCloudLocalButtonKey;
-static char kCloudLocalTapKey;
+
+@interface SGCLLibraryButtonTarget : NSObject
++ (instancetype)shared;
+- (void)open:(UIButton *)sender;
+@end
 
 static UIViewController *SGCLTopController(UIView *view) {
-    UIResponder *r = view;
-    while (r && ![r isKindOfClass:UIViewController.class]) r = r.nextResponder;
-    UIViewController *vc = (UIViewController *)r;
-    while (vc.presentedViewController) vc = vc.presentedViewController;
-    return vc;
+    UIResponder *responder = view;
+    while (responder && ![responder isKindOfClass:UIViewController.class]) {
+        responder = responder.nextResponder;
+    }
+    UIViewController *controller = (UIViewController *)responder;
+    while (controller.presentedViewController) {
+        controller = controller.presentedViewController;
+    }
+    return controller;
 }
 
 static void SGCLOpenBrowser(UIButton *sender) {
     UIView *header = sender.superview;
     UIViewController *presenter = SGCLTopController(header);
     if (!presenter || presenter.presentedViewController) return;
+
     SGCLBrowserController *browser = [SGCLBrowserController new];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:browser];
-    nav.modalPresentationStyle = UIModalPresentationPageSheet;
-    [presenter presentViewController:nav animated:YES completion:nil];
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:browser];
+    navigation.modalPresentationStyle = UIModalPresentationPageSheet;
+    [presenter presentViewController:navigation animated:YES completion:nil];
 }
 
-@interface SGCLLibraryButtonTarget : NSObject\n+ (instancetype)shared;\n- (void)open:(UIButton *)sender;\n@end\n\n@implementation SGCLLibraryButtonTarget\n+ (instancetype)shared { static SGCLLibraryButtonTarget *t; static dispatch_once_t once; dispatch_once(&once, ^{ t = [SGCLLibraryButtonTarget new]; }); return t; }\n- (void)open:(UIButton *)sender { SGCLOpenBrowser(sender); }\n@end\n\nstatic void SGCLInstallLibraryButton(UIView *page) {
+@implementation SGCLLibraryButtonTarget
++ (instancetype)shared {
+    static SGCLLibraryButtonTarget *target;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        target = [SGCLLibraryButtonTarget new];
+    });
+    return target;
+}
+- (void)open:(UIButton *)sender {
+    SGCLOpenBrowser(sender);
+}
+@end
+
+static void SGCLInstallLibraryButton(UIView *page) {
     UIView *header = nil;
-    for (UIView *v in page.subviews) {
-        if ([NSStringFromClass(v.class) containsString:@"YourLibraryHeaderView"]) { header = v; break; }
+    for (UIView *view in page.subviews) {
+        if ([NSStringFromClass(view.class) containsString:@"YourLibraryHeaderView"]) {
+            header = view;
+            break;
+        }
     }
     if (!header) return;
+
     UIButton *button = objc_getAssociatedObject(header, &kCloudLocalButtonKey);
     if (!button) {
         button = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -229,14 +256,14 @@ static void SGCLOpenBrowser(UIButton *sender) {
         button.layer.cornerRadius = 15;
         button.clipsToBounds = YES;
         button.accessibilityLabel = @"Open CloudLocal Google Drive";
-        [button addTarget:nil action:NULL forControlEvents:UIControlEventTouchUpInside];
-        [button addTarget:[SGCLBrowserController class] action:NULL forControlEvents:UIControlEventTouchUpInside];
-        [button addTarget:nil action:NULL forControlEvents:UIControlEventTouchUpInside];
-        [button addTarget:[NSBlockOperation blockOperationWithBlock:^{}] action:@selector(main) forControlEvents:UIControlEventTouchUpInside];
+        [button addTarget:[SGCLLibraryButtonTarget shared]
+                   action:@selector(open:)
+         forControlEvents:UIControlEventTouchUpInside];
         [header addSubview:button];
         objc_setAssociatedObject(header, &kCloudLocalButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    // Compact entry beside the Library title, clear of Spotify's trailing controls.
+
+    // Compact entry beside the Library title on the iPhone layout.
     CGRect frame = CGRectMake(170, 70, 48, 32);
     if (!CGRectEqualToRect(button.frame, frame)) button.frame = frame;
 }
