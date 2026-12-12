@@ -1,6 +1,9 @@
 name: Build Spoti.pw with CloudLocal Library
 
 on:
+  push:
+    branches:
+      - feature/cloudlocal-redesigned-library
   workflow_dispatch:
     inputs:
       ipa_url:
