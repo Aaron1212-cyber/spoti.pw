@@ -11,7 +11,7 @@ static NSMutableDictionary *readIndex(void) {
  NSMutableDictionary *out=[NSMutableDictionary dictionary];
  if ([obj isKindOfClass:NSDictionary.class]) [obj enumerateKeysAndObjectsUsingBlock:^(id k,id v,BOOL *stop) {
   NSString *ext=[v isKindOfClass:NSString.class]? [v pathExtension].lowercaseString:nil;
-  if ([k isKindOfClass:NSString.class] && [v isKindOfClass:NSString.class] && [v.lastPathComponent isEqualToString:v] && [@[@"mp4",@"mov",@"m4v"] containsObject:ext]) out[k]=v;
+  if ([k isKindOfClass:NSString.class] && [v isKindOfClass:NSString.class] && [((NSString *)v).lastPathComponent isEqualToString:(NSString *)v] && [@[@"mp4",@"mov",@"m4v"] containsObject:ext]) out[k]=v;
  }];
  return out;
 }
