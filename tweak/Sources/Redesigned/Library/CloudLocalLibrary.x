@@ -223,7 +223,6 @@ static void SGCLOpenBrowser(UIButton *sender) {
     if (!button) {
         button = [UIButton buttonWithType:UIButtonTypeSystem];
         [button setTitle:@"Drive" forState:UIControlStateNormal];
-        [button setImage:[UIImage systemImageNamed:@"cloud"] forState:UIControlStateNormal];
         button.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
         button.tintColor = UIColor.labelColor;
         button.backgroundColor = [UIColor.secondarySystemBackgroundColor colorWithAlphaComponent:0.92];
@@ -237,13 +236,8 @@ static void SGCLOpenBrowser(UIButton *sender) {
         [header addSubview:button];
         objc_setAssociatedObject(header, &kCloudLocalButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    UIView *plus = nil;
-    for (UIView *v in header.subviews) {
-        if ([v.accessibilityIdentifier isEqualToString:@"YourLibraryHeader.plus"]) { plus = v; break; }
-    }
-    CGFloat x = plus ? CGRectGetMinX(plus.frame) - 48 : header.bounds.size.width - 104;
-    CGFloat y = plus ? CGRectGetMinY(plus.frame) + 8 : 66;
-    CGRect frame = CGRectMake(MAX(8, x), y, 44, 32);
+    // Compact entry beside the Library title, clear of Spotify's trailing controls.
+    CGRect frame = CGRectMake(170, 70, 48, 32);
     if (!CGRectEqualToRect(button.frame, frame)) button.frame = frame;
 }
 
