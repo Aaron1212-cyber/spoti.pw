@@ -19,4 +19,7 @@ extern NSNotificationName const SGCLDownloadDidChangeNotification;   // object =
 // A file already running is ignored; a file already on disk is reported done without a download.
 - (void)download:(SGCLDriveItem *)item;
 - (void)retry:(SGCLDriveItem *)item;
+// Only removes files downloaded and tracked by CloudLocal.
+- (BOOL)canRemoveDownloadedItem:(SGCLDriveItem *)item;
+- (void)removeDownloadedItem:(SGCLDriveItem *)item completion:(void (^)(NSError *error))completion;
 @end
