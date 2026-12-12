@@ -201,21 +201,15 @@ static char kCloudLocalButtonKey;
 
 static UIViewController *SGCLTopController(UIView *view) {
     UIResponder *responder = view;
-    while (responder && ![responder isKindOfClass:UIViewController.class]) {
-        responder = responder.nextResponder;
-    }
+    while (responder && ![responder isKindOfClass:UIViewController.class]) responder = responder.nextResponder;
     UIViewController *controller = (UIViewController *)responder;
-    while (controller.presentedViewController) {
-        controller = controller.presentedViewController;
-    }
+    while (controller.presentedViewController) controller = controller.presentedViewController;
     return controller;
 }
 
 static void SGCLOpenBrowser(UIButton *sender) {
-    UIView *header = sender.superview;
-    UIViewController *presenter = SGCLTopController(header);
+    UIViewController *presenter = SGCLTopController(sender);
     if (!presenter || presenter.presentedViewController) return;
-
     SGCLBrowserController *browser = [SGCLBrowserController new];
     UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:browser];
     navigation.modalPresentationStyle = UIModalPresentationPageSheet;
@@ -226,47 +220,58 @@ static void SGCLOpenBrowser(UIButton *sender) {
 + (instancetype)shared {
     static SGCLLibraryButtonTarget *target;
     static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        target = [SGCLLibraryButtonTarget new];
-    });
+    dispatch_once(&onceToken, ^{ target = [SGCLLibraryButtonTarget new]; });
     return target;
 }
-- (void)open:(UIButton *)sender {
-    SGCLOpenBrowser(sender);
-}
+- (void)open:(UIButton *)sender { SGCLOpenBrowser(sender); }
 @end
 
-static void SGCLInstallLibraryButton(UIView *page) {
-    UIView *header = nil;
-    for (UIView *view in page.subviews) {
-        if ([NSStringFromClass(view.class) containsString:@"YourLibraryHeaderView"]) {
-            header = view;
-            break;
-        }
-    }
-    if (!header) return;
+// Put Drive immediately after Spotify's "Recents" sort label in the controls row,
+// not in the title/header row. The label is found from its live rendered text so
+// this remains aligned if Spotify changes the row's vertical position.
+static UILabel *SGCLFindRecentsLabel(UIView *page) {
+    __block UILabel *found = nil;
+    SGForEachView(page, ^(UIView *view) {
+        if (found || ![view isKindOfClass:UILabel.class]) return;
+        NSString *text = ((UILabel *)view).text.lowercaseString;
+        if ([text containsString:@"recents"] || [text containsString:@"recent"]) found = (UILabel *)view;
+    });
+    return found;
+}
 
-    UIButton *button = objc_getAssociatedObject(header, &kCloudLocalButtonKey);
+static void SGCLInstallLibraryButton(UIView *page) {
+    UILabel *recents = SGCLFindRecentsLabel(page);
+    if (!recents || !recents.superview) return;
+    UIView *row = recents.superview;
+    UIButton *button = objc_getAssociatedObject(page, &kCloudLocalButtonKey);
     if (!button) {
         button = [UIButton buttonWithType:UIButtonTypeSystem];
         [button setTitle:@"Drive" forState:UIControlStateNormal];
         button.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
         button.tintColor = UIColor.labelColor;
         button.backgroundColor = [UIColor.secondarySystemBackgroundColor colorWithAlphaComponent:0.92];
-        button.layer.cornerRadius = 15;
+        button.layer.cornerRadius = 14;
         button.clipsToBounds = YES;
         button.accessibilityLabel = @"Open CloudLocal Google Drive";
-        [button addTarget:[SGCLLibraryButtonTarget shared]
-                   action:@selector(open:)
-         forControlEvents:UIControlEventTouchUpInside];
-        [header addSubview:button];
-        objc_setAssociatedObject(header, &kCloudLocalButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [button addTarget:[SGCLLibraryButtonTarget shared] action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
+        [row addSubview:button];
+        objc_setAssociatedObject(page, &kCloudLocalButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if (button.superview != row) {
+        [button removeFromSuperview];
+        [row addSubview:button];
     }
 
-    // Compact entry beside the Library title on the iPhone layout.
-    CGRect frame = CGRectMake(170, 70, 48, 32);
+    CGRect labelFrame = [recents convertRect:recents.bounds toView:row];
+    CGFloat width = 52, height = 30;
+    CGFloat x = CGRectGetMaxX(labelFrame) + 10;
+    CGFloat y = CGRectGetMidY(labelFrame) - height / 2;
+    // Keep the control inside the row and avoid the trailing grid/list toggle.
+    CGFloat maxX = MAX(8, CGRectGetWidth(row.bounds) - width - 48);
+    x = MIN(x, maxX);
+    CGRect frame = CGRectMake(x, y, width, height);
     if (!CGRectEqualToRect(button.frame, frame)) button.frame = frame;
 }
+
 
 %hook _TtC28YourLibrary_YourLibraryXImpl15YourLibraryView
 - (void)layoutSubviews {
