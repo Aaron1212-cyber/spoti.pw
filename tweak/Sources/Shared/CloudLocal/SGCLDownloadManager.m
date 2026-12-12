@@ -4,6 +4,8 @@
 
 NSNotificationName const SGCLDownloadDidChangeNotification = @"spotifyglass.cloudlocal.download";
 static const int kMaxAttempts = 3;
+static NSString *const kSGCLManagedDownloadsKey = @"spotifyglass.cloudlocal.managedDownloads";
+static const NSTimeInterval kSGCLDownloadLifetime = 5.0 * 24.0 * 60.0 * 60.0;
 
 @implementation SGCLDownloadStatus
 @end
@@ -42,6 +44,7 @@ static NSString *SGCLSafeName(NSString *name) {
         _attempts = [NSMutableDictionary dictionary];
         _session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
                                                  delegate:self delegateQueue:NSOperationQueue.mainQueue];
+        [self purgeExpiredDownloads];
     }
     return self;
 }
@@ -51,7 +54,62 @@ static NSString *SGCLSafeName(NSString *name) {
     return SGCLDestinationSubpath.length ? [docs URLByAppendingPathComponent:SGCLDestinationSubpath isDirectory:YES] : docs;
 }
 
+- (NSMutableDictionary<NSString *, NSDictionary *> *)managedDownloads {
+    NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:kSGCLManagedDownloadsKey];
+    return saved ? [saved mutableCopy] : [NSMutableDictionary dictionary];
+}
+
+- (BOOL)canRemoveDownloadedItem:(SGCLDriveItem *)item {
+    return self.managedDownloads[item.identifier] != nil;
+}
+
+- (void)purgeExpiredDownloads {
+    NSMutableDictionary *managed = [self managedDownloads];
+    NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+    BOOL changed = NO;
+    for (NSString *identifier in managed.allKeys) {
+        NSDictionary *entry = managed[identifier];
+        NSString *filename = entry[@"filename"];
+        NSTimeInterval downloadedAt = [entry[@"downloadedAt"] doubleValue];
+        if (!filename.length || downloadedAt <= 0 || now - downloadedAt < kSGCLDownloadLifetime) continue;
+        NSURL *fileURL = [[SGCLDownloadManager.destinationDirectory URLByAppendingPathComponent:filename] standardizedURL];
+        NSURL *rootURL = [SGCLDownloadManager.destinationDirectory standardizedURL];
+        if ([fileURL.path hasPrefix:[rootURL.path stringByAppendingString:@"/"]]) {
+            [NSFileManager.defaultManager removeItemAtURL:fileURL error:nil];
+        }
+        [managed removeObjectForKey:identifier];
+        changed = YES;
+    }
+    if (changed) [NSUserDefaults.standardUserDefaults setObject:managed forKey:kSGCLManagedDownloadsKey];
+}
+
+- (void)removeDownloadedItem:(SGCLDriveItem *)item completion:(void (^)(NSError *))completion {
+    NSMutableDictionary *managed = [self managedDownloads];
+    NSDictionary *entry = managed[item.identifier];
+    if (!entry) {
+        NSError *error = [NSError errorWithDomain:@"SGCLDownloadError" code:1 userInfo:@{NSLocalizedDescriptionKey:@"This file was not downloaded by CloudLocal, so it was left untouched."}];
+        if (completion) completion(error);
+        return;
+    }
+    NSString *filename = entry[@"filename"];
+    NSURL *fileURL = [[SGCLDownloadManager.destinationDirectory URLByAppendingPathComponent:filename] standardizedURL];
+    NSURL *rootURL = [SGCLDownloadManager.destinationDirectory standardizedURL];
+    NSError *error = nil;
+    if ([fileURL.path hasPrefix:[rootURL.path stringByAppendingString:@"/"]] &&
+        [NSFileManager.defaultManager fileExistsAtPath:fileURL.path]) {
+        [NSFileManager.defaultManager removeItemAtURL:fileURL error:&error];
+    }
+    if (!error) {
+        [managed removeObjectForKey:item.identifier];
+        [NSUserDefaults.standardUserDefaults setObject:managed forKey:kSGCLManagedDownloadsKey];
+        [self.statuses removeObjectForKey:item.identifier];
+        [NSNotificationCenter.defaultCenter postNotificationName:SGCLDownloadDidChangeNotification object:item.identifier];
+    }
+    if (completion) completion(error);
+}
+
 - (SGCLDownloadStatus *)statusForItem:(SGCLDriveItem *)item {
+    [self purgeExpiredDownloads];
     SGCLDownloadStatus *s = self.statuses[item.identifier];
     if (s) return s;
     s = [SGCLDownloadStatus new];
@@ -160,6 +218,9 @@ static NSString *SGCLSafeName(NSString *name) {
         [self failOrRetry:item message:moveError.localizedDescription ?: @"Could not move downloaded file into Spotify Documents" retryable:YES];
         return;
     }
+    NSMutableDictionary *managed = [self managedDownloads];
+    managed[item.identifier] = @{@"filename": dest.lastPathComponent, @"downloadedAt": @(NSDate.date.timeIntervalSince1970)};
+    [NSUserDefaults.standardUserDefaults setObject:managed forKey:kSGCLManagedDownloadsKey];
     [self setState:SGCLDownloadDone progress:1 message:nil item:item];
 }
 
