@@ -9,7 +9,14 @@
 NSString *const SGCLErrorDomain = @"SGCLErrorDomain";
 
 @implementation SGCLDriveItem
-- (BOOL)isFolder { return [self.mimeType isEqualToString:@"application/vnd.google-apps.folder"]; }
+- (BOOL)isFolder {
+    NSString *type = [self.mimeType isEqualToString:@"application/vnd.google-apps.shortcut"] ? self.targetMimeType : self.mimeType;
+    return [type isEqualToString:@"application/vnd.google-apps.folder"];
+}
+- (BOOL)isAudio {
+    NSString *type = [self.mimeType isEqualToString:@"application/vnd.google-apps.shortcut"] ? self.targetMimeType : self.mimeType;
+    return [type hasPrefix:@"audio/"];
+}
 @end
 
 @interface SGCLDriveClient () <ASWebAuthenticationPresentationContextProviding>
@@ -209,19 +216,19 @@ static NSString *SGCLSHA256Base64URL(NSString *input) {
     NSString *q;
     if (query.length) {
         // Search: audio mime types only, name contains query
-        q = [NSString stringWithFormat:@"(mimeType contains 'audio/' or mimeType = 'application/vnd.google-apps.folder') and name contains '%@' and trashed = false",
+        q = [NSString stringWithFormat:@"(mimeType contains 'audio/' or mimeType = 'application/vnd.google-apps.folder' or mimeType = 'application/vnd.google-apps.shortcut') and name contains '%@' and trashed = false",
              [query stringByReplacingOccurrencesOfString:@"'" withString:@"\\'"]];
     } else if (!folderID.length) {
         // The root listing in Drive does not include items shared directly with the
         // account. Include those as well so shared folders are visible at the top level.
-        q = @"('root' in parents or sharedWithMe = true) and trashed = false";
+        q = @"('root' in parents or sharedWithMe = true) and (mimeType contains 'audio/' or mimeType = 'application/vnd.google-apps.folder' or mimeType = 'application/vnd.google-apps.shortcut') and trashed = false";
     } else {
-        q = [NSString stringWithFormat:@"'%@' in parents and trashed = false", folderID];
+        q = [NSString stringWithFormat:@"'%@' in parents and (mimeType contains 'audio/' or mimeType = 'application/vnd.google-apps.folder' or mimeType = 'application/vnd.google-apps.shortcut') and trashed = false", folderID];
     }
     [items addObject:[NSURLQueryItem queryItemWithName:@"q" value:q]];
     [items addObject:[NSURLQueryItem queryItemWithName:@"includeItemsFromAllDrives" value:@"true"]];
     [items addObject:[NSURLQueryItem queryItemWithName:@"supportsAllDrives" value:@"true"]];
-    [items addObject:[NSURLQueryItem queryItemWithName:@"fields" value:@"nextPageToken,files(id,name,mimeType,size,modifiedTime)"]] ;
+    [items addObject:[NSURLQueryItem queryItemWithName:@"fields" value:@"nextPageToken,files(id,name,mimeType,size,modifiedTime,shortcutDetails(targetId,targetMimeType))"]] ;
     [items addObject:[NSURLQueryItem queryItemWithName:@"pageSize" value:@"100"]];
     [items addObject:[NSURLQueryItem queryItemWithName:@"orderBy" value:@"folder,name_natural"]];
     if (pageToken.length) [items addObject:[NSURLQueryItem queryItemWithName:@"pageToken" value:pageToken]];
@@ -249,6 +256,10 @@ static NSString *SGCLSHA256Base64URL(NSString *input) {
                     item.identifier = f[@"id"];
                     item.name = f[@"name"];
                     item.mimeType = f[@"mimeType"];
+                    NSDictionary *shortcut = f[@"shortcutDetails"];
+                    item.targetIdentifier = shortcut[@"targetId"];
+                    item.targetMimeType = shortcut[@"targetMimeType"];
+                    if ([item.mimeType isEqualToString:@"application/vnd.google-apps.shortcut"] && !item.isFolder && !item.isAudio) continue;
                     item.size = f[@"size"] ? [f[@"size"] longLongValue] : -1;
                     if (f[@"modifiedTime"]) {
                         NSISO8601DateFormatter *fmt = [NSISO8601DateFormatter new];
