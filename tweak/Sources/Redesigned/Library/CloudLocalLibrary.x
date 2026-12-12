@@ -163,7 +163,7 @@
         next.folderID = item.targetIdentifier.length ? item.targetIdentifier : item.identifier;
         next.folderName = item.name;
         [self.navigationController pushViewController:next animated:YES];
-        [next loadItems];
+        // viewDidLoad starts the request once the pushed controller is on screen.
         return;
     }
     SGCLDownloadStatus *status = [SGCLDownloadManager.shared statusForItem:item];
