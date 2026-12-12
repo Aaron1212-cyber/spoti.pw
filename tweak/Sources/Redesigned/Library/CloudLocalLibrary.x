@@ -241,8 +241,10 @@ static UILabel *SGCLFindRecentsLabel(UIView *page) {
 
 static void SGCLInstallLibraryButton(UIView *page) {
     UILabel *recents = SGCLFindRecentsLabel(page);
-    if (!recents || !recents.superview) return;
-    UIView *row = recents.superview;
+    if (!recents || !recents.window) return;
+
+    // Attach to the full Library view, not Recents' small stack/container.
+    // Using the narrow parent was clamping x to its left edge and covering the text.
     UIButton *button = objc_getAssociatedObject(page, &kCloudLocalButtonKey);
     if (!button) {
         button = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -254,22 +256,30 @@ static void SGCLInstallLibraryButton(UIView *page) {
         button.clipsToBounds = YES;
         button.accessibilityLabel = @"Open CloudLocal Google Drive";
         [button addTarget:[SGCLLibraryButtonTarget shared] action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
-        [row addSubview:button];
+        [page addSubview:button];
         objc_setAssociatedObject(page, &kCloudLocalButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    } else if (button.superview != row) {
+    } else if (button.superview != page) {
         [button removeFromSuperview];
-        [row addSubview:button];
+        [page addSubview:button];
     }
 
-    CGRect labelFrame = [recents convertRect:recents.bounds toView:row];
-    CGFloat width = 52, height = 30;
-    CGFloat x = CGRectGetMaxX(labelFrame) + 10;
-    CGFloat y = CGRectGetMidY(labelFrame) - height / 2;
-    // Keep the control inside the row and avoid the trailing grid/list toggle.
-    CGFloat maxX = MAX(8, CGRectGetWidth(row.bounds) - width - 48);
-    x = MIN(x, maxX);
+    CGRect labelFrame = [recents convertRect:recents.bounds toView:page];
+    CGFloat width = 56.0, height = 30.0, gap = 12.0;
+    CGFloat x = CGRectGetMaxX(labelFrame) + gap;
+    CGFloat y = CGRectGetMidY(labelFrame) - height / 2.0;
+
+    // If the trailing control leaves insufficient room, place Drive just before it
+    // while preserving a clear gap after Recents. Never move it over the label.
+    CGFloat rightInset = 52.0;
+    CGFloat maxX = CGRectGetWidth(page.bounds) - rightInset - width;
+    if (x > maxX) {
+        CGFloat available = maxX - CGRectGetMinX(labelFrame);
+        if (available >= width + gap) x = maxX;
+        else x = CGRectGetMaxX(labelFrame) + 4.0; // prioritize a visible, tappable button
+    }
     CGRect frame = CGRectMake(x, y, width, height);
     if (!CGRectEqualToRect(button.frame, frame)) button.frame = frame;
+    [page bringSubviewToFront:button];
 }
 
 
