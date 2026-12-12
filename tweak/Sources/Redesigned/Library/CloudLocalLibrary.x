@@ -7,6 +7,53 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 
+@interface SGCLDriveCell : UITableViewCell
+@property(nonatomic, strong) UIImageView *coverView;
+@property(nonatomic, strong) UILabel *nameLabel;
+@property(nonatomic, strong) UILabel *detailLabel;
+@property(nonatomic, copy) NSString *representedIdentifier;
+@end
+@implementation SGCLDriveCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
+        self.backgroundColor = UIColor.clearColor;
+        self.contentView.backgroundColor = UIColor.clearColor;
+        _coverView = [UIImageView new]; _coverView.translatesAutoresizingMaskIntoConstraints = NO;
+        _coverView.contentMode = UIViewContentModeScaleAspectFill; _coverView.clipsToBounds = YES;
+        _coverView.layer.cornerRadius = 7; _coverView.tintColor = UIColor.secondaryLabelColor;
+        _coverView.backgroundColor = UIColor.tertiarySystemFillColor;
+        _nameLabel = [UILabel new]; _nameLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        _nameLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+        _nameLabel.textColor = UIColor.labelColor; _nameLabel.numberOfLines = 2;
+        _nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        _detailLabel = [UILabel new]; _detailLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        _detailLabel.font = [UIFont systemFontOfSize:13]; _detailLabel.textColor = UIColor.secondaryLabelColor;
+        _detailLabel.numberOfLines = 1; _detailLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [self.contentView addSubview:_coverView]; [self.contentView addSubview:_nameLabel]; [self.contentView addSubview:_detailLabel];
+        [NSLayoutConstraint activateConstraints:@[
+            [_coverView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:12],
+            [_coverView.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+            [_coverView.widthAnchor constraintEqualToConstant:56], [_coverView.heightAnchor constraintEqualToConstant:56],
+            [_nameLabel.leadingAnchor constraintEqualToAnchor:_coverView.trailingAnchor constant:12],
+            [_nameLabel.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-12],
+            [_nameLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:7],
+            [_nameLabel.heightAnchor constraintLessThanOrEqualToConstant:40],
+            [_detailLabel.leadingAnchor constraintEqualToAnchor:_nameLabel.leadingAnchor],
+            [_detailLabel.trailingAnchor constraintEqualToAnchor:_nameLabel.trailingAnchor],
+            [_detailLabel.topAnchor constraintEqualToAnchor:_nameLabel.bottomAnchor constant:2],
+            [_detailLabel.bottomAnchor constraintLessThanOrEqualToAnchor:self.contentView.bottomAnchor constant:-7]
+        ]];
+    }
+    return self;
+}
+@end
+
+static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
+    static NSCache *cache; static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSCache new]; cache.countLimit = 250; });
+    return cache;
+}
+
 @interface SGCLBrowserController : UIViewController <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
 @property(nonatomic, copy) NSString *folderID;
 @property(nonatomic, copy) NSString *folderName;
@@ -40,7 +87,8 @@
     self.table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
     self.table.dataSource = self;
     self.table.delegate = self;
-    self.table.rowHeight = 58;
+    self.table.rowHeight = 82;
+    self.table.estimatedRowHeight = 82;
     self.table.translatesAutoresizingMaskIntoConstraints = NO;
     self.search.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.search];
@@ -129,32 +177,50 @@
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     static NSString *reuse = @"CloudLocalDriveItem";
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:reuse];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuse];
+    SGCLDriveCell *cell = [tableView dequeueReusableCellWithIdentifier:reuse];
+    if (!cell) cell = [[SGCLDriveCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:reuse];
     SGCLDriveItem *item = self.items[indexPath.row];
-    cell.textLabel.text = item.name;
-    cell.textLabel.numberOfLines = 2;
+    cell.representedIdentifier = item.identifier;
+    cell.nameLabel.text = item.name ?: @"Untitled";
+    cell.coverView.image = [UIImage systemImageNamed:(item.isFolder ? @"folder.fill" : @"music.note")];
+    cell.accessoryType = item.isFolder ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
     if (item.isFolder) {
-        cell.imageView.image = [UIImage systemImageNamed:@"folder"];
-        cell.detailTextLabel.text = @"Folder";
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.detailLabel.text = @"Folder";
     } else {
         SGCLDownloadStatus *status = [SGCLDownloadManager.shared statusForItem:item];
-        cell.imageView.image = [UIImage systemImageNamed:@"music.note"];
         if (status.state == SGCLDownloadRunning) {
-            cell.detailTextLabel.text = status.progress >= 0 ? [NSString stringWithFormat:@"Downloading… %.0f%%", status.progress * 100] : @"Downloading…";
-            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.detailLabel.text = status.progress >= 0 ? [NSString stringWithFormat:@"Downloading… %.0f%%", status.progress * 100] : @"Downloading…";
         } else if (status.state == SGCLDownloadDone) {
-            cell.detailTextLabel.text = @"Available in Spotify Local Files";
+            cell.detailLabel.text = [SGCLDownloadManager.shared canRemoveDownloadedItem:item] ? @"In Spotify Local Files · auto-removes in 5 days" : @"Available in Spotify Local Files";
             cell.accessoryType = UITableViewCellAccessoryCheckmark;
         } else {
-            cell.detailTextLabel.text = item.size > 0 ? [NSByteCountFormatter stringFromByteCount:item.size countStyle:NSByteCountFormatterCountStyleFile] : @"Audio file";
-            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.detailLabel.text = item.size > 0 ? [NSByteCountFormatter stringFromByteCount:item.size countStyle:NSByteCountFormatterCountStyleFile] : @"Audio file";
+        }
+    }
+    UIImage *cached = SGCLArtworkCache()[item.identifier];
+    if (cached) {
+        cell.coverView.image = cached;
+    } else if (!item.isFolder && item.thumbnailURL.length) {
+        NSURL *url = [NSURL URLWithString:item.thumbnailURL];
+        if (url) {
+            __weak SGCLDriveCell *weakCell = cell;
+            [SGCLDriveClient.shared authorizedRequestForURL:url completion:^(NSMutableURLRequest *request, NSError *error) {
+                if (error || !request) return;
+                [[NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *downloadError) {
+                    if (downloadError || !data.length) return;
+                    UIImage *artwork = [UIImage imageWithData:data];
+                    if (!artwork) return;
+                    SGCLArtworkCache()[item.identifier] = artwork;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        SGCLDriveCell *current = weakCell;
+                        if ([current.representedIdentifier isEqualToString:item.identifier]) current.coverView.image = artwork;
+                    });
+                }] resume];
+            }];
         }
     }
     return cell;
 }
-
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     SGCLDriveItem *item = self.items[indexPath.row];
@@ -171,6 +237,22 @@
     [SGCLDownloadManager.shared download:item];
     [self.table reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
 }
+
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
+    SGCLDriveItem *item = self.items[indexPath.row];
+    if (item.isFolder || ![SGCLDownloadManager.shared canRemoveDownloadedItem:item]) return nil;
+    __weak typeof(self) weakSelf = self;
+    UIContextualAction *remove = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Remove" handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
+        [SGCLDownloadManager.shared removeDownloadedItem:item completion:^(NSError *error) {
+            if (error) [weakSelf showError:error];
+            [weakSelf.table reloadData];
+            completionHandler(error == nil);
+        }];
+    }];
+    remove.image = [UIImage systemImageNamed:@"trash"];
+    return [UISwipeActionsConfiguration configurationWithActions:@[remove]];
+}
+
 
 - (void)downloadChanged:(NSNotification *)note {
     [self.table reloadData];
