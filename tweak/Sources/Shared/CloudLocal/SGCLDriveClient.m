@@ -221,7 +221,7 @@ static NSString *SGCLSHA256Base64URL(NSString *input) {
     } else if (!folderID.length) {
         // The root listing in Drive does not include items shared directly with the
         // account. Include those as well so shared folders are visible at the top level.
-        q = @"('root' in parents or sharedWithMe = true) and (mimeType contains 'audio/' or mimeType = 'application/vnd.google-apps.folder' or mimeType = 'application/vnd.google-apps.shortcut') and trashed = false";
+        q = @"('root' in parents or sharedWithMe) and (mimeType contains 'audio/' or mimeType = 'application/vnd.google-apps.folder' or mimeType = 'application/vnd.google-apps.shortcut') and trashed = false";
     } else {
         q = [NSString stringWithFormat:@"'%@' in parents and (mimeType contains 'audio/' or mimeType = 'application/vnd.google-apps.folder' or mimeType = 'application/vnd.google-apps.shortcut') and trashed = false", folderID];
     }
