@@ -85,8 +85,8 @@ static NSString *SGCLSafeName(NSString *name) {
     self.attempts[item.identifier] = @(self.attempts[item.identifier].intValue + 1);
     [self setState:SGCLDownloadRunning progress:0 message:nil item:item];
     NSURLComponents *c = [NSURLComponents componentsWithString:
-        [@"https://www.googleapis.com/drive/v3/files/" stringByAppendingString:item.identifier]];
-    c.queryItems = @[[NSURLQueryItem queryItemWithName:@"alt" value:@"media"]];
+        [@"https://www.googleapis.com/drive/v3/files/" stringByAppendingString:(item.targetIdentifier.length ? item.targetIdentifier : item.identifier)]];
+    c.queryItems = @[[NSURLQueryItem queryItemWithName:@"alt" value:@"media"], [NSURLQueryItem queryItemWithName:@"supportsAllDrives" value:@"true"]];
     [SGCLDriveClient.shared authorizedRequestForURL:c.URL completion:^(NSMutableURLRequest *req, NSError *error) {
         if (error) { [self setState:SGCLDownloadFailed progress:0 message:error.localizedDescription item:item]; return; }
         NSURLSessionDownloadTask *task = [self.session downloadTaskWithRequest:req];   // streams to a temp file on disk
