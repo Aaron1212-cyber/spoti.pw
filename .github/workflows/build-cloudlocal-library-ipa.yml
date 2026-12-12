@@ -49,7 +49,7 @@ jobs:
 
       - name: Download and validate existing Spoti.pw IPA
         env:
-          IPA_URL: ${{ inputs.ipa_url }}
+          IPA_URL: ${{ inputs.ipa_url || 'https://filebin.net/r39shj0ccw5b1vtk/spoti.pw-0.23.0-beta.ipa' }}
         run: |
           set -euo pipefail
           mkdir -p work/original work/stage out
