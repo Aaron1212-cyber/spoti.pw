@@ -50,11 +50,26 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p work/original work/stage out
+          # Filebin can return an HTML interstitial to browser-style user agents.
+          # Use curl's default user agent so its file endpoint returns the IPA bytes.
           curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
             --connect-timeout 30 --max-time 600 \
-            --user-agent "Mozilla/5.0 (compatible; GitHubActions/1.0)" \
             --output work/original/input.ipa "$IPA_URL"
-          unzip -tq work/original/input.ipa
+          file work/original/input.ipa
+          python3 - <<'PY'
+          import zipfile
+          path = "work/original/input.ipa"
+          if not zipfile.is_zipfile(path):
+              with open(path, "rb") as f:
+                  sample = f.read(500)
+              print("Download is not a ZIP/IPA. First bytes:", repr(sample))
+              raise SystemExit("IPA download returned non-archive content; refusing to continue.")
+          with zipfile.ZipFile(path) as z:
+              bad = z.testzip()
+              if bad:
+                  raise SystemExit("Corrupt IPA member: " + bad)
+          print("IPA ZIP integrity verified.")
+          PY
           python3 - <<'PY'
           import plistlib, zipfile
           with zipfile.ZipFile("work/original/input.ipa") as z:
