@@ -35,11 +35,17 @@ NSString *const SGCLErrorDomain = @"SGCLErrorDomain";
 
 static NSString *SGCLRandomString(NSUInteger len) {
     static const char charset[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~";
-    NSMutableString *s = [NSMutableString stringWithCapacity:len];
-    for (NSUInteger i = 0; i < len; i++) {
-        uint8_t b; SecRandomCopyBytes(kSecRandomDefault, 1, &b);
-        [s appendFormat:@"%c", charset[b % (sizeof(charset) - 1)]];
+    uint8_t *bytes = calloc(len, sizeof(uint8_t));
+    if (!bytes) return nil;
+    OSStatus status = SecRandomCopyBytes(kSecRandomDefault, len, bytes);
+    if (status != errSecSuccess) {
+        free(bytes);
+        return nil;
     }
+    NSMutableString *s = [NSMutableString stringWithCapacity:len];
+    for (NSUInteger i = 0; i < len; i++)
+        [s appendFormat:@"%c", charset[bytes[i] % (sizeof(charset) - 1)]];
+    free(bytes);
     return s;
 }
 
@@ -59,6 +65,10 @@ static NSString *SGCLSHA256Base64URL(NSString *input) {
 
 - (void)signInWithCompletion:(void (^)(NSError *))completion {
     self.codeVerifier = SGCLRandomString(64);
+    if (!self.codeVerifier.length) {
+        completion([NSError errorWithDomain:SGCLErrorDomain code:SGCLErrorAPI userInfo:@{NSLocalizedDescriptionKey: @"Could not generate secure OAuth verifier"}]);
+        return;
+    }
     NSString *challenge = SGCLSHA256Base64URL(self.codeVerifier);
     NSURLComponents *c = [NSURLComponents componentsWithString:@"https://accounts.google.com/o/oauth2/v2/auth"];
     c.queryItems = @[
@@ -92,9 +102,14 @@ static NSString *SGCLSHA256Base64URL(NSString *input) {
 }
 
 - (ASPresentationAnchor)presentationAnchorForWebAuthenticationSession:(ASWebAuthenticationSession *)session {
-    return UIApplication.sharedApplication.connectedScenes.allObjects.firstObject ?
-        ((UIWindowScene *)UIApplication.sharedApplication.connectedScenes.allObjects.firstObject).windows.firstObject :
-        UIApplication.sharedApplication.windows.firstObject;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        UIWindowScene *windowScene = (UIWindowScene *)scene;
+        for (UIWindow *window in windowScene.windows)
+            if (window.isKeyWindow) return window;
+        if (windowScene.windows.firstObject) return windowScene.windows.firstObject;
+    }
+    return [UIWindow new];
 }
 
 - (void)exchangeCode:(NSString *)code completion:(void (^)(NSError *))completion {
