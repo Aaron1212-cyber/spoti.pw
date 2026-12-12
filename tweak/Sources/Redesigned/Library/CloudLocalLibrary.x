@@ -83,7 +83,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:(SGCLDriveClient.shared.signedIn ? @"Sign out" : @"Sign in")
         style:UIBarButtonItemStylePlain target:self action:@selector(authAction)];
     self.search = [[UISearchBar alloc] initWithFrame:CGRectZero];
-    self.search.placeholder = @"Search tracks, artists, albums or folders";
+    self.search.placeholder = @"Search Drive files and folders";
     self.search.showsCancelButton = NO;
     self.search.delegate = self;
     self.search.autocapitalizationType = UITextAutocapitalizationTypeNone;
