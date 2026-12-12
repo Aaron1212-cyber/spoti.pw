@@ -102,7 +102,9 @@ jobs:
           cp "$DYLIB" work/spotifyglass.dylib
           file work/spotifyglass.dylib
           lipo -info work/spotifyglass.dylib
-          otool -D work/spotifyglass.dylib
+          INSTALL_NAME="$(otool -D work/spotifyglass.dylib | tail -n 1)"
+          echo "Built dylib install name: $INSTALL_NAME"
+          test "$INSTALL_NAME" = "/Library/MobileSubstrate/DynamicLibraries/spotifyglass.dylib"
 
       - name: Replace tweak and register Google OAuth callback
         run: |
