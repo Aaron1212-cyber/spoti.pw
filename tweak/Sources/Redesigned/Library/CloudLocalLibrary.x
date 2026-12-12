@@ -1,0 +1,259 @@
+// CloudLocal entry point and embedded Google Drive browser for Redesigned Your Library.
+// All downloaded audio is delegated to SGCLDownloadManager, which writes into Spotify Documents.
+#import "Core/SGCore.h"
+#import "Redesigned/Kit/SGRKit.h"
+#import "Shared/CloudLocal/SGCLDriveClient.h"
+#import "Shared/CloudLocal/SGCLDownloadManager.h"
+#import <UIKit/UIKit.h>
+
+@interface SGCLBrowserController : UIViewController <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
+@property(nonatomic, copy) NSString *folderID;
+@property(nonatomic, copy) NSString *folderName;
+@property(nonatomic, copy) NSString *query;
+@property(nonatomic, strong) NSArray<SGCLDriveItem *> *items;
+@property(nonatomic, strong) UITableView *table;
+@property(nonatomic, strong) UISearchBar *search;
+@property(nonatomic, strong) UIActivityIndicatorView *spinner;
+@end
+
+@implementation SGCLBrowserController
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _items = @[];
+        _folderName = @"My Drive";
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.title = self.folderName ?: @"Google Drive";
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:(SGCLDriveClient.shared.signedIn ? @"Sign out" : @"Sign in")
+        style:UIBarButtonItemStylePlain target:self action:@selector(authAction)];
+    self.search = [[UISearchBar alloc] initWithFrame:CGRectZero];
+    self.search.placeholder = @"Search Drive audio";
+    self.search.delegate = self;
+    self.search.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    self.table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+    self.table.dataSource = self;
+    self.table.delegate = self;
+    self.table.rowHeight = 58;
+    self.table.translatesAutoresizingMaskIntoConstraints = NO;
+    self.search.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:self.search];
+    [self.view addSubview:self.table];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.search.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [self.search.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.search.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.table.topAnchor constraintEqualToAnchor:self.search.bottomAnchor],
+        [self.table.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.table.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.table.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
+    ]];
+    self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    self.navigationItem.titleView = self.spinner;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(downloadChanged:) name:SGCLDownloadDidChangeNotification object:nil];
+    if (SGCLDriveClient.shared.signedIn) [self loadItems];
+    else [self showSignedOut];
+}
+
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)showSignedOut {
+    self.items = @[];
+    [self.table reloadData];
+    self.navigationItem.titleView = nil;
+    self.title = @"Google Drive";
+    self.table.backgroundView = nil;
+    UILabel *label = [UILabel new];
+    label.text = @"Sign in to browse your Google Drive.";
+    label.textColor = UIColor.secondaryLabelColor;
+    label.textAlignment = NSTextAlignmentCenter;
+    label.numberOfLines = 0;
+    self.table.backgroundView = label;
+}
+
+- (void)authAction {
+    if (SGCLDriveClient.shared.signedIn) {
+        [SGCLDriveClient.shared signOut];
+        self.navigationItem.rightBarButtonItem.title = @"Sign in";
+        [self showSignedOut];
+        return;
+    }
+    [self signIn];
+}
+
+- (void)signIn {
+    self.navigationItem.rightBarButtonItem.enabled = NO;
+    [SGCLDriveClient.shared signInWithCompletion:^(NSError *error) {
+        self.navigationItem.rightBarButtonItem.enabled = YES;
+        self.navigationItem.rightBarButtonItem.title = SGCLDriveClient.shared.signedIn ? @"Sign out" : @"Sign in";
+        if (error) { [self showError:error]; return; }
+        self.folderID = nil;
+        self.folderName = @"My Drive";
+        self.query = nil;
+        self.search.text = @"";
+        [self loadItems];
+    }];
+}
+
+- (void)loadItems {
+    [self.spinner startAnimating];
+    self.navigationItem.titleView = self.spinner;
+    [SGCLDriveClient.shared listFolder:self.folderID query:self.query completion:^(NSArray<SGCLDriveItem *> *items, NSError *error) {
+        [self.spinner stopAnimating];
+        self.navigationItem.titleView = nil;
+        self.title = self.folderName ?: @"Google Drive";
+        if (error) { [self showError:error]; return; }
+        self.items = items ?: @[];
+        self.table.backgroundView = nil;
+        [self.table reloadData];
+    }];
+}
+
+- (void)showError:(NSError *)error {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"CloudLocal" message:error.localizedDescription ?: @"An unexpected error occurred." preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return self.items.count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *reuse = @"CloudLocalDriveItem";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:reuse];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuse];
+    SGCLDriveItem *item = self.items[indexPath.row];
+    cell.textLabel.text = item.name;
+    cell.textLabel.numberOfLines = 2;
+    if (item.isFolder) {
+        cell.imageView.image = [UIImage systemImageNamed:@"folder"];
+        cell.detailTextLabel.text = @"Folder";
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else {
+        SGCLDownloadStatus *status = [SGCLDownloadManager.shared statusForItem:item];
+        cell.imageView.image = [UIImage systemImageNamed:@"music.note"];
+        if (status.state == SGCLDownloadRunning) {
+            cell.detailTextLabel.text = status.progress >= 0 ? [NSString stringWithFormat:@"Downloading… %.0f%%", status.progress * 100] : @"Downloading…";
+            cell.accessoryType = UITableViewCellAccessoryNone;
+        } else if (status.state == SGCLDownloadDone) {
+            cell.detailTextLabel.text = @"Available in Spotify Local Files";
+            cell.accessoryType = UITableViewCellAccessoryCheckmark;
+        } else {
+            cell.detailTextLabel.text = item.size > 0 ? [NSByteCountFormatter stringFromByteCount:item.size countStyle:NSByteCountFormatterCountStyleFile] : @"Audio file";
+            cell.accessoryType = UITableViewCellAccessoryNone;
+        }
+    }
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    SGCLDriveItem *item = self.items[indexPath.row];
+    if (item.isFolder) {
+        SGCLBrowserController *next = [SGCLBrowserController new];
+        next.folderID = item.identifier;
+        next.folderName = item.name;
+        [self.navigationController pushViewController:next animated:YES];
+        [next loadItems];
+        return;
+    }
+    SGCLDownloadStatus *status = [SGCLDownloadManager.shared statusForItem:item];
+    if (status.state == SGCLDownloadDone) return;
+    [SGCLDownloadManager.shared download:item];
+    [self.table reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
+}
+
+- (void)downloadChanged:(NSNotification *)note {
+    [self.table reloadData];
+}
+
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
+    [searchBar resignFirstResponder];
+    self.query = searchBar.text.length ? searchBar.text : nil;
+    if (self.query) self.folderID = nil;
+    [self loadItems];
+}
+
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+    if (!searchText.length && self.query.length) {
+        self.query = nil;
+        [self loadItems];
+    }
+}
+
+@end
+
+static char kCloudLocalButtonKey;
+static char kCloudLocalTapKey;
+
+static UIViewController *SGCLTopController(UIView *view) {
+    UIResponder *r = view;
+    while (r && ![r isKindOfClass:UIViewController.class]) r = r.nextResponder;
+    UIViewController *vc = (UIViewController *)r;
+    while (vc.presentedViewController) vc = vc.presentedViewController;
+    return vc;
+}
+
+static void SGCLOpenBrowser(UIButton *sender) {
+    UIView *header = sender.superview;
+    UIViewController *presenter = SGCLTopController(header);
+    if (!presenter || presenter.presentedViewController) return;
+    SGCLBrowserController *browser = [SGCLBrowserController new];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:browser];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    [presenter presentViewController:nav animated:YES completion:nil];
+}
+
+static void SGCLInstallLibraryButton(UIView *page) {
+    UIView *header = nil;
+    for (UIView *v in page.subviews) {
+        if ([NSStringFromClass(v.class) containsString:@"YourLibraryHeaderView"]) { header = v; break; }
+    }
+    if (!header) return;
+    UIButton *button = objc_getAssociatedObject(header, &kCloudLocalButtonKey);
+    if (!button) {
+        button = [UIButton buttonWithType:UIButtonTypeSystem];
+        [button setTitle:@"Drive" forState:UIControlStateNormal];
+        [button setImage:[UIImage systemImageNamed:@"cloud"] forState:UIControlStateNormal];
+        button.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+        button.tintColor = UIColor.labelColor;
+        button.backgroundColor = [UIColor.secondarySystemBackgroundColor colorWithAlphaComponent:0.92];
+        button.layer.cornerRadius = 15;
+        button.clipsToBounds = YES;
+        button.accessibilityLabel = @"Open CloudLocal Google Drive";
+        [button addTarget:nil action:NULL forControlEvents:UIControlEventTouchUpInside];
+        [button addTarget:[SGCLBrowserController class] action:NULL forControlEvents:UIControlEventTouchUpInside];
+        [button addTarget:nil action:NULL forControlEvents:UIControlEventTouchUpInside];
+        [button addTarget:[NSBlockOperation blockOperationWithBlock:^{}] action:@selector(main) forControlEvents:UIControlEventTouchUpInside];
+        [header addSubview:button];
+        objc_setAssociatedObject(header, &kCloudLocalButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    UIView *plus = nil;
+    for (UIView *v in header.subviews) {
+        if ([v.accessibilityIdentifier isEqualToString:@"YourLibraryHeader.plus"]) { plus = v; break; }
+    }
+    CGFloat x = plus ? CGRectGetMinX(plus.frame) - 48 : header.bounds.size.width - 104;
+    CGFloat y = plus ? CGRectGetMinY(plus.frame) + 8 : 66;
+    CGRect frame = CGRectMake(MAX(8, x), y, 44, 32);
+    if (!CGRectEqualToRect(button.frame, frame)) button.frame = frame;
+}
+
+%hook _TtC28YourLibrary_YourLibraryXImpl15YourLibraryView
+- (void)layoutSubviews {
+    %orig;
+    if (SGRedesignedUI()) SGCLInstallLibraryButton((UIView *)self);
+}
+%end
+
+%ctor {
+    if (!SGRedesignedUI()) return;
+    %init;
+}
