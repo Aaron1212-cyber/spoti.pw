@@ -215,9 +215,18 @@ static NSString *SGCLSHA256Base64URL(NSString *input) {
     NSMutableArray *items = [NSMutableArray array];
     NSString *q;
     if (query.length) {
-        // Search: audio mime types only, name contains query
-        q = [NSString stringWithFormat:@"(mimeType contains 'audio/' or mimeType = 'application/vnd.google-apps.folder' or mimeType = 'application/vnd.google-apps.shortcut') and name contains '%@' and trashed = false",
-             [query stringByReplacingOccurrencesOfString:@"'" withString:@"\\'"]];
+        // Smart global search: every word must occur in the file or folder name.
+        // This supports multi-word artist/album/track searches without requiring an exact phrase.
+        NSMutableArray<NSString *> *terms = [NSMutableArray array];
+        for (NSString *raw in [query componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]) {
+            NSString *term = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (term.length) {
+                NSString *escaped = [term stringByReplacingOccurrencesOfString:@"'" withString:@"\\'"];
+                [terms addObject:[NSString stringWithFormat:@"name contains '%@'", escaped]];
+            }
+        }
+        NSString *nameQuery = terms.count ? [terms componentsJoinedByString:@" and "] : @"name contains ''";
+        q = [NSString stringWithFormat:@"(mimeType contains 'audio/' or mimeType = 'application/vnd.google-apps.folder' or mimeType = 'application/vnd.google-apps.shortcut') and (%@) and trashed = false", nameQuery];
     } else if (!folderID.length) {
         // The root listing in Drive does not include items shared directly with the
         // account. Include those as well so shared folders are visible at the top level.
