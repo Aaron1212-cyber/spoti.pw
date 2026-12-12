@@ -12,6 +12,10 @@ on:
         default: "https://filebin.net/r39shj0ccw5b1vtk/spoti.pw-0.23.0-beta.ipa"
         type: string
 
+concurrency:
+  group: cloudlocal-library-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
