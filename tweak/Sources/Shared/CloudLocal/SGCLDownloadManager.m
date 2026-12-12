@@ -1,6 +1,7 @@
 #import "SGCLDownloadManager.h"
 #import "SGCLConfig.h"
 #import <math.h>
+#import <UIKit/UIKit.h>
 
 NSNotificationName const SGCLDownloadDidChangeNotification = @"spotifyglass.cloudlocal.download";
 static const int kMaxAttempts = 3;
@@ -45,6 +46,7 @@ static NSString *SGCLSafeName(NSString *name) {
         _session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
                                                  delegate:self delegateQueue:NSOperationQueue.mainQueue];
         [self purgeExpiredDownloads];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applicationDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
     }
     return self;
 }
@@ -52,6 +54,10 @@ static NSString *SGCLSafeName(NSString *name) {
 + (NSURL *)destinationDirectory {
     NSURL *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
     return SGCLDestinationSubpath.length ? [docs URLByAppendingPathComponent:SGCLDestinationSubpath isDirectory:YES] : docs;
+}
+
+- (void)applicationDidBecomeActive:(NSNotification *)note {
+    [self purgeExpiredDownloads];
 }
 
 - (NSMutableDictionary<NSString *, NSDictionary *> *)managedDownloads {
