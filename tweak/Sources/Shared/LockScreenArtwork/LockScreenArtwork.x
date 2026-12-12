@@ -9,6 +9,7 @@
 #import "Headers/SPTPlayer.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/TrackCustomization/SGTrackCustomization.h"
 
 static NSString *const kCanvazAddress = @"https://spclient.wg.spotify.com/canvaz-cache/v0/canvases";
 
@@ -148,6 +149,12 @@ static void askCanvaz(NSString *uri, void (^done)(SGCanvas *canvas, NSString *no
 }
 
 void SGArtworkAsk(NSString *source, SPTPlayerTrack *track, SGCanvas *fromMetadata, BOOL tall, void (^done)(SGCanvas *canvas, NSString *note)) {
+    if ([source isEqualToString:@"custom"]) {
+        NSURL *file = SGTrackCustomizationVideoURL(SGURIString(track.URI));
+        if (!file) { done(nil, @"no assigned video"); return; }
+        SGCanvas *custom = [SGCanvas new]; custom.identifier = file.lastPathComponent.stringByDeletingPathExtension;
+        custom.address = file.absoluteString; custom.video = YES; done(custom, @"custom track video"); return;
+    }
     if ([source isEqualToString:SGArtworkSourceSpotify]) {
         NSString *uri = SGURIString(track.URI);
         if (fromMetadata) done(fromMetadata, @"track metadata");
@@ -215,7 +222,7 @@ static void resolve(SPTPlayerTrack *track) {
     BOOL same = uri == sg_wanted || [uri isEqualToString:sg_wanted];
     if (same && (fromMetadata || !canvas)) return;
     fromMetadata = canvas != nil;
-    NSArray<NSString *> *order = SGArtworkOrderFor(SGKeyLockScreenArtworkSources);
+    NSArray<NSString *> *order = SGArtworkOrderForTrack(SGKeyLockScreenArtworkSources, uri);
     // A Canvas landing late is no news with Spotify off, or with a source asked before it already playing.
     NSUInteger spotifyAt = [order indexOfObject:SGArtworkSourceSpotify];
     if (same && (spotifyAt == NSNotFound || (sg_playing && [order indexOfObject:sg_playing] < spotifyAt))) return;
@@ -273,6 +280,11 @@ static SGArtworkWatcher *sg_watcher;
     sg_watcher = [SGArtworkWatcher new];
     SGAddPlayerStateObserver(sg_watcher);
     // Low Power Mode switched on or off mid-track: drop the clip or fetch it again for the current track.
+    [NSNotificationCenter.defaultCenter addObserverForName:SGTrackCustomizationDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        NSString *changed = [note.object isKindOfClass:NSString.class] ? note.object : nil;
+        NSString *current = SGURIString(sg_track.URI);
+        if (!changed || [changed isEqualToString:current]) { sg_wanted = nil; resolve(sg_track); }
+    }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil
                                                      queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         if (sg_track) resolve(sg_track);

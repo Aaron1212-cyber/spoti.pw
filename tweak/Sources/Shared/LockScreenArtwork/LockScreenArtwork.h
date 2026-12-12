@@ -17,6 +17,7 @@ extern NSString *const SGArtworkSourceApple;
 // The sources stored under `key` in the user's order, the ones switched off left out; Spotify, then
 // Apple Music until set. The lock screen's order is SGKeyLockScreenArtworkSources.
 NSArray<NSString *> *SGArtworkOrderFor(NSString *key);
+NSArray<NSString *> *SGArtworkOrderForTrack(NSString *key, NSString *trackURI);
 void SGArtworkSetOrderFor(NSString *key, NSArray<NSString *> *order);
 // One source's clip for `track`, on the main queue, or nil and why: Spotify's from `fromMetadata` or else
 // its canvas service with the account's own token, Apple Music's by the artist and album name, the

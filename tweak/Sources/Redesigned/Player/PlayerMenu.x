@@ -12,11 +12,14 @@
 // presentation has begun: a sheet presented under an open menu closes it. A page Spotify pushes onto its
 // sheet (Share) shows the sheet as Spotify draws it; so does a sheet whose rows cannot be read, or a menu the
 // system does not open. Speed and pitch's sliders open in a popover of their own.
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Shared/Player/SpeedPitch.h"
+#import "Shared/Player/PlayerState.h"
+#import "Shared/TrackCustomization/SGTrackCustomization.h"
 #import "Player.h"
 
 // A sheet this soon after the ⋯'s tap is the player's.
@@ -658,6 +661,35 @@ static void openSpeedPitch(SGRPlayerMenuTakeover *t) {
     });
 }
 
+
+static id sg_trackVideoPickerDelegate;
+@interface SGRTrackVideoPickerDelegate : NSObject <UIDocumentPickerDelegate>
+@property (nonatomic, copy) NSString *trackURI;
+@end
+@implementation SGRTrackVideoPickerDelegate
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+ NSURL *url=urls.firstObject; if(!url)return; NSError *error=nil;
+ if(!SGTrackCustomizationSetVideo(self.trackURI,url,&error)){ SGLog(@"track customization: import failed: %@",error.localizedDescription); UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Couldn't import video" message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert]; [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]]; [SGTopController() presentViewController:a animated:YES completion:nil]; }
+ sg_trackVideoPickerDelegate=nil;
+}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { sg_trackVideoPickerDelegate=nil; }
+@end
+static void openTrackVideoPicker(SGRPlayerMenuTakeover *t) {
+ NSString *uri=SGURIString(SGPlayerState().track.URI); UIViewController *player=t.player;
+ finish(t,@"Choose a video for this track",^{ if(!uri.length||!player||player.presentedViewController)return;
+ SGRTrackVideoPickerDelegate *d=[SGRTrackVideoPickerDelegate new]; d.trackURI=uri; sg_trackVideoPickerDelegate=d;
+ UIDocumentPickerViewController *p=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeMovie,UTTypeVideo] asCopy:YES]; p.delegate=d; p.allowsMultipleSelection=NO; [player presentViewController:p animated:YES completion:nil];
+ });
+}
+static UIAction *trackVideoAction(SGRPlayerMenuTakeover *t) {
+ NSString *uri=SGURIString(SGPlayerState().track.URI); BOOL assigned=SGTrackCustomizationVideoURL(uri)!=nil; __weak SGRPlayerMenuTakeover *weak=t;
+ UIAction *choose=[UIAction actionWithTitle:assigned?@"Replace custom video…":@"Set custom video…" image:nil identifier:nil handler:^(UIAction *sender){pick(weak,^(SGRPlayerMenuTakeover *strong){openTrackVideoPicker(strong);});}];
+ if(!assigned)return choose;
+ UIAction *remove=[UIAction actionWithTitle:@"Remove custom video" image:nil identifier:nil handler:^(UIAction *sender){pick(weak,^(SGRPlayerMenuTakeover *strong){NSString *current=SGURIString(SGPlayerState().track.URI);finish(strong,@"Remove custom video",^{SGTrackCustomizationRemoveVideo(current);});});}];
+ remove.attributes=UIMenuElementAttributesDestructive;
+ return (UIAction *)[UIMenu menuWithTitle:@"Custom video" image:nil identifier:nil options:0 children:@[choose,remove]];
+}
+
 #pragma mark building the menu
 
 static UIMenu *group(NSArray<UIMenuElement *> *children) {
@@ -715,6 +747,7 @@ static UIMenu *menuFor(SGRPlayerMenuTakeover *t) {
         [tiles removeLastObject];
     }
     [main addObject:speedAndPitchAction(t)];
+    [main addObject:trackVideoAction(t)];
     if (more.count == 1) {
         [feedback addObject:more.firstObject];
     } else if (more.count) {
