@@ -62,6 +62,8 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 @property(nonatomic, strong) UITableView *table;
 @property(nonatomic, strong) UISearchBar *search;
 @property(nonatomic, strong) UIActivityIndicatorView *spinner;
+@property(nonatomic) NSUInteger requestGeneration;
+@property(nonatomic) NSUInteger searchGeneration;
 @end
 
 @implementation SGCLBrowserController
@@ -81,7 +83,8 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:(SGCLDriveClient.shared.signedIn ? @"Sign out" : @"Sign in")
         style:UIBarButtonItemStylePlain target:self action:@selector(authAction)];
     self.search = [[UISearchBar alloc] initWithFrame:CGRectZero];
-    self.search.placeholder = @"Search Drive audio";
+    self.search.placeholder = @"Search tracks, artists, albums or folders";
+    self.search.showsCancelButton = NO;
     self.search.delegate = self;
     self.search.autocapitalizationType = UITextAutocapitalizationTypeNone;
     self.table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
@@ -152,15 +155,38 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 }
 
 - (void)loadItems {
+    NSUInteger generation = ++self.requestGeneration;
     [self.spinner startAnimating];
     self.navigationItem.titleView = self.spinner;
     [SGCLDriveClient.shared listFolder:self.folderID query:self.query completion:^(NSArray<SGCLDriveItem *> *items, NSError *error) {
+        if (generation != self.requestGeneration) return; // Ignore an older response after a newer search.
         [self.spinner stopAnimating];
         self.navigationItem.titleView = nil;
         self.title = self.folderName ?: @"Google Drive";
         if (error) { [self showError:error]; return; }
-        self.items = items ?: @[];
-        self.table.backgroundView = nil;
+        NSArray<SGCLDriveItem *> *results = items ?: @[];
+        if (self.query.length) {
+            NSString *needle = self.query.lowercaseString;
+            results = [results sortedArrayUsingComparator:^NSComparisonResult(SGCLDriveItem *a, SGCLDriveItem *b) {
+                NSString *an = a.name.lowercaseString ?: @"";
+                NSString *bn = b.name.lowercaseString ?: @"";
+                NSInteger ar = [an isEqualToString:needle] ? 0 : ([an hasPrefix:needle] ? 1 : ([an containsString:needle] ? 2 : 3));
+                NSInteger br = [bn isEqualToString:needle] ? 0 : ([bn hasPrefix:needle] ? 1 : ([bn containsString:needle] ? 2 : 3));
+                if (ar != br) return ar < br ? NSOrderedAscending : NSOrderedDescending;
+                return [an compare:bn options:NSNumericSearch];
+            }];
+        }
+        self.items = results;
+        if (!self.items.count) {
+            UILabel *empty = [UILabel new];
+            empty.text = self.query.length ? [NSString stringWithFormat:@"No matches for “%@”", self.query] : @"This folder is empty.";
+            empty.textColor = UIColor.secondaryLabelColor;
+            empty.textAlignment = NSTextAlignmentCenter;
+            empty.numberOfLines = 0;
+            self.table.backgroundView = empty;
+        } else {
+            self.table.backgroundView = nil;
+        }
         [self.table reloadData];
     }];
 }
@@ -258,18 +284,45 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     [self.table reloadData];
 }
 
-- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
-    [searchBar resignFirstResponder];
-    self.query = searchBar.text.length ? searchBar.text : nil;
-    if (self.query) self.folderID = nil;
+- (void)applySearchText:(NSString *)text {
+    NSString *trimmed = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    self.query = trimmed.length ? trimmed : nil;
     [self loadItems];
 }
 
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
+    self.searchGeneration++;
+    [searchBar resignFirstResponder];
+    [self applySearchText:searchBar.text ?: @""];
+}
+
+- (void)searchBarTextDidBeginEditing:(UISearchBar *)searchBar {
+    [searchBar setShowsCancelButton:YES animated:YES];
+}
+
+- (void)searchBarTextDidEndEditing:(UISearchBar *)searchBar {
+    [searchBar setShowsCancelButton:NO animated:YES];
+}
+
+- (void)searchBarCancelButtonClicked:(UISearchBar *)searchBar {
+    self.searchGeneration++;
+    searchBar.text = @"";
+    [searchBar resignFirstResponder];
+    [self applySearchText:@""];
+}
+
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
-    if (!searchText.length && self.query.length) {
-        self.query = nil;
-        [self loadItems];
+    NSUInteger generation = ++self.searchGeneration;
+    NSString *snapshot = [searchText copy] ?: @"";
+    if (!snapshot.length) {
+        [self applySearchText:@""];
+        return;
     }
+    // Debounce keystrokes so typing doesn't launch a Drive request for every character.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (generation != self.searchGeneration || ![searchBar.text isEqualToString:snapshot]) return;
+        [self applySearchText:snapshot];
+    });
 }
 
 @end
