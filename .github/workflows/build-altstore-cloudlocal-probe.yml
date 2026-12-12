@@ -1,0 +1,147 @@
+name: Build AltStore CloudLocal probe IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      ipa_url:
+        description: "Direct URL to the existing Spoti.pw 0.23.0-beta IPA"
+        required: true
+        default: "https://filebin.net/r39shj0ccw5b1vtk/spoti.pw-0.23.0-beta.ipa"
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  THEOS: ${{ github.workspace }}/theos
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout diagnostic source
+        uses: actions/checkout@v5
+        with:
+          ref: diagnostic/cloudlocal-library-probe
+          submodules: recursive
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          brew install make dpkg ldid
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install Theos
+        run: |
+          set -euo pipefail
+          git clone --recursive https://github.com/theos/theos.git "$THEOS"
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+
+      - name: Download and validate existing Spoti.pw IPA
+        env:
+          IPA_URL: ${{ inputs.ipa_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/original work/stage out
+          curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+            --connect-timeout 30 --max-time 600 \
+            --user-agent "Mozilla/5.0 (compatible; GitHubActions/1.0)" \
+            --output work/original/input.ipa "$IPA_URL"
+          unzip -tq work/original/input.ipa
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile("work/original/input.ipa") as z:
+              apps = [n for n in z.namelist()
+                      if n.startswith("Payload/") and n.endswith(".app/Info.plist")]
+              if len(apps) != 1:
+                  raise SystemExit(f"Expected one app, found {len(apps)}")
+              info = plistlib.loads(z.read(apps[0]))
+              assert info.get("CFBundleIdentifier") == "com.spotify.client", info
+              assert info.get("CFBundleShortVersionString") == "9.1.78", info
+              root = apps[0][:-len("Info.plist")]
+              names = set(z.namelist())
+              for suffix in ("Frameworks/spotifyglass.dylib",
+                             "Frameworks/SpotifyGlassAppGroups.dylib"):
+                  if root + suffix not in names:
+                      raise SystemExit("Missing existing Spoti.pw component: " + suffix)
+              print("Validated existing Spoti.pw IPA:", info["CFBundleIdentifier"],
+                    info["CFBundleShortVersionString"], info.get("CFBundleVersion"))
+          PY
+
+      - name: Generate flag table from exact IPA
+        run: |
+          set -euo pipefail
+          python3 scripts/extract-flags.py work/original/input.ipa
+          test -s tweak/Sources/Shared/Flags/SGFlagList.m
+
+      - name: Build diagnostic tweak package
+        run: |
+          set -euo pipefail
+          gmake -C tweak clean package
+          DEB="$(find tweak/packages -maxdepth 1 -name '*.deb' -type f | sort | tail -n 1)"
+          test -n "$DEB"
+          mkdir -p work/deb
+          dpkg-deb -x "$DEB" work/deb
+          DYLIB="$(find work/deb -type f -name spotifyglass.dylib -print -quit)"
+          test -n "$DYLIB"
+          cp "$DYLIB" work/spotifyglass.dylib
+          file work/spotifyglass.dylib
+          lipo -info work/spotifyglass.dylib
+          otool -D work/spotifyglass.dylib
+
+      - name: Replace only spotifyglass.dylib
+        run: |
+          set -euo pipefail
+          ditto -x -k work/original/input.ipa work/stage
+          APP="$(find work/stage/Payload -maxdepth 1 -type d -name '*.app' -print -quit)"
+          test -n "$APP"
+          test -f "$APP/Frameworks/spotifyglass.dylib"
+          test -f "$APP/Frameworks/SpotifyGlassAppGroups.dylib"
+          cp work/spotifyglass.dylib "$APP/Frameworks/spotifyglass.dylib"
+          (cd work/stage && zip -qry -y "$GITHUB_WORKSPACE/out/spoti-pw-cloudlocal-probe-altstore.ipa" Payload)
+          unzip -tq out/spoti-pw-cloudlocal-probe-altstore.ipa
+
+      - name: Verify only the intended dylib changed
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("work/original/input.ipa") as a, zipfile.ZipFile("out/spoti-pw-cloudlocal-probe-altstore.ipa") as b:
+              A = {n for n in a.namelist() if not n.endswith("/")}
+              B = {n for n in b.namelist() if not n.endswith("/")}
+              if A != B:
+                  raise SystemExit(f"IPA file set changed: removed={A-B}, added={B-A}")
+              changed = [n for n in sorted(A) if a.read(n) != b.read(n)]
+              if len(changed) != 1 or not changed[0].endswith("/Frameworks/spotifyglass.dylib"):
+                  raise SystemExit(f"Unexpected changed files: {changed}")
+              groups = next(n for n in A if n.endswith("/Frameworks/SpotifyGlassAppGroups.dylib"))
+              assert a.read(groups) == b.read(groups)
+              print("Verified: only", changed[0], "changed; AppGroups and all other files are byte-identical.")
+          PY
+
+      - name: Upload IPA for AltStore
+        uses: actions/upload-artifact@v5
+        with:
+          name: spoti-pw-cloudlocal-probe-altstore
+          path: out/spoti-pw-cloudlocal-probe-altstore.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Summary
+        if: success()
+        run: |
+          {
+            echo "## AltStore diagnostic IPA ready"
+            echo "- Base: existing Spoti.pw IPA (Spotify 9.1.78)"
+            echo "- Changed: Frameworks/spotifyglass.dylib only"
+            echo "- Preserved: SpotifyGlassAppGroups.dylib and every other IPA file"
+            echo "- Signing: left for AltStore"
+            echo "- Device test: not yet performed"
+          } >> "$GITHUB_STEP_SUMMARY"
