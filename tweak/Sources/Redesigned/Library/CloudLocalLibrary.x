@@ -160,7 +160,7 @@
     SGCLDriveItem *item = self.items[indexPath.row];
     if (item.isFolder) {
         SGCLBrowserController *next = [SGCLBrowserController new];
-        next.folderID = item.identifier;
+        next.folderID = item.targetIdentifier.length ? item.targetIdentifier : item.identifier;
         next.folderName = item.name;
         [self.navigationController pushViewController:next animated:YES];
         [next loadItems];
@@ -273,9 +273,9 @@ static void SGCLInstallLibraryButton(UIView *page) {
     CGFloat rightInset = 52.0;
     CGFloat maxX = CGRectGetWidth(page.bounds) - rightInset - width;
     if (x > maxX) {
-        CGFloat available = maxX - CGRectGetMinX(labelFrame);
-        if (available >= width + gap) x = maxX;
-        else x = CGRectGetMaxX(labelFrame) + 4.0; // prioritize a visible, tappable button
+        // On unusually narrow layouts, keep the button immediately after Recents
+        // and allow the trailing control to yield rather than covering the label.
+        x = CGRectGetMaxX(labelFrame) + gap;
     }
     CGRect frame = CGRectMake(x, y, width, height);
     if (!CGRectEqualToRect(button.frame, frame)) button.frame = frame;
