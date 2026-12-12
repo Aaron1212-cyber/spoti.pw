@@ -32,7 +32,7 @@ jobs:
           set -euo pipefail
           mkdir -p /tmp/ipa
           unzip -q /tmp/input.ipa -d /tmp/ipa
-          python3 <<'PY'
+          python3 <<'PY' | tee /tmp/inspection-report.txt
           import glob, os, plistlib, subprocess
           apps = glob.glob("/tmp/ipa/Payload/*.app")
           if len(apps) != 1:
@@ -66,6 +66,6 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: spoti-existing-ipa-inspection
-          path: /tmp/ipa/Payload/*.app/Info.plist
+          path: /tmp/inspection-report.txt
           if-no-files-found: ignore
           retention-days: 3
