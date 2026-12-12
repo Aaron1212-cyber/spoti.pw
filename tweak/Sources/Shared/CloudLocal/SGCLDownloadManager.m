@@ -1,0 +1,175 @@
+#import "SGCLDownloadManager.h"
+#import "SGCLConfig.h"
+#import <math.h>
+
+NSNotificationName const SGCLDownloadDidChangeNotification = @"spotifyglass.cloudlocal.download";
+static const int kMaxAttempts = 3;
+
+@implementation SGCLDownloadStatus
+@end
+
+// What the file is called on disk: Drive's name, with only what a path cannot hold taken out.
+static NSString *SGCLSafeName(NSString *name) {
+    NSMutableString *s = [NSMutableString string];
+    for (NSUInteger i = 0; i < name.length; i++) {
+        unichar c = [name characterAtIndex:i];
+        [s appendString:(c == '/' || c == ':' || c == '\\' || c < 32) ? @"_" : [NSString stringWithCharacters:&c length:1]];
+    }
+    NSString *t = [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    while ([t hasPrefix:@"."]) t = [t substringFromIndex:1];
+    return t.length ? t : @"Untitled";
+}
+
+@interface SGCLDownloadManager () <NSURLSessionDownloadDelegate>
+@property (nonatomic, strong) NSURLSession *session;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, SGCLDownloadStatus *> *statuses;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, SGCLDriveItem *> *tasks;     // task id -> item
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *attempts;
+@end
+
+@implementation SGCLDownloadManager
+
++ (instancetype)shared {
+    static SGCLDownloadManager *m; static dispatch_once_t once;
+    dispatch_once(&once, ^{ m = [SGCLDownloadManager new]; });
+    return m;
+}
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _statuses = [NSMutableDictionary dictionary];
+        _tasks = [NSMutableDictionary dictionary];
+        _attempts = [NSMutableDictionary dictionary];
+        _session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
+                                                 delegate:self delegateQueue:NSOperationQueue.mainQueue];
+    }
+    return self;
+}
+
++ (NSURL *)destinationDirectory {
+    NSURL *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    return SGCLDestinationSubpath.length ? [docs URLByAppendingPathComponent:SGCLDestinationSubpath isDirectory:YES] : docs;
+}
+
+- (SGCLDownloadStatus *)statusForItem:(SGCLDriveItem *)item {
+    SGCLDownloadStatus *s = self.statuses[item.identifier];
+    if (s) return s;
+    s = [SGCLDownloadStatus new];
+    BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:
+        [[SGCLDownloadManager.destinationDirectory URLByAppendingPathComponent:SGCLSafeName(item.name)] path]];
+    s.state = exists ? SGCLDownloadDone : SGCLDownloadIdle;
+    s.message = exists ? @"Already in Local Files" : nil;
+    return s;
+}
+
+- (void)setState:(SGCLDownloadState)state progress:(double)p message:(NSString *)msg item:(SGCLDriveItem *)item {
+    SGCLDownloadStatus *s = [SGCLDownloadStatus new];
+    s.state = state; s.progress = p; s.message = msg;
+    self.statuses[item.identifier] = s;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGCLDownloadDidChangeNotification object:item.identifier];
+}
+
+- (void)retry:(SGCLDriveItem *)item {
+    [self.statuses removeObjectForKey:item.identifier];
+    [self download:item];
+}
+
+- (void)download:(SGCLDriveItem *)item {
+    SGCLDownloadStatus *current = [self statusForItem:item];
+    if (current.state == SGCLDownloadRunning || current.state == SGCLDownloadDone) return;   // no duplicates
+    self.attempts[item.identifier] = @0;
+    [self startAttempt:item];
+}
+
+- (void)startAttempt:(SGCLDriveItem *)item {
+    self.attempts[item.identifier] = @(self.attempts[item.identifier].intValue + 1);
+    [self setState:SGCLDownloadRunning progress:0 message:nil item:item];
+    NSURLComponents *c = [NSURLComponents componentsWithString:
+        [@"https://www.googleapis.com/drive/v3/files/" stringByAppendingString:item.identifier]];
+    c.queryItems = @[[NSURLQueryItem queryItemWithName:@"alt" value:@"media"]];
+    [SGCLDriveClient.shared authorizedRequestForURL:c.URL completion:^(NSMutableURLRequest *req, NSError *error) {
+        if (error) { [self setState:SGCLDownloadFailed progress:0 message:error.localizedDescription item:item]; return; }
+        NSURLSessionDownloadTask *task = [self.session downloadTaskWithRequest:req];   // streams to a temp file on disk
+        self.tasks[@(task.taskIdentifier)] = item;
+        [task resume];
+    }];
+}
+
+- (void)failOrRetry:(SGCLDriveItem *)item message:(NSString *)msg retryable:(BOOL)retryable {
+    if (retryable && self.attempts[item.identifier].intValue < kMaxAttempts) {
+        NSTimeInterval delay = pow(2, self.attempts[item.identifier].intValue);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self startAttempt:item]; });
+    } else {
+        [self setState:SGCLDownloadFailed progress:0 message:msg item:item];
+    }
+}
+
+#pragma mark NSURLSessionDownloadDelegate (main queue)
+
+- (void)URLSession:(NSURLSession *)s downloadTask:(NSURLSessionDownloadTask *)task
+                                      didWriteData:(int64_t)written
+                                 totalBytesWritten:(int64_t)totalWritten
+                         totalBytesExpectedToWrite:(int64_t)expected {
+    SGCLDriveItem *item = self.tasks[@(task.taskIdentifier)];
+    if (!item) return;
+    double p = expected > 0 ? (double)totalWritten / (double)expected : -1;
+    [self setState:SGCLDownloadRunning progress:p message:nil item:item];
+}
+
+- (void)URLSession:(NSURLSession *)s downloadTask:(NSURLSessionDownloadTask *)task
+                              didFinishDownloadingToURL:(NSURL *)location {
+    SGCLDriveItem *item = self.tasks[@(task.taskIdentifier)];
+    if (!item) {
+        [NSFileManager.defaultManager removeItemAtURL:location error:nil];
+        return;
+    }
+
+    // A download task can complete successfully at the transport layer while Google returns
+    // an HTTP error document. Never move that response into Spotify's Local Files directory.
+    NSHTTPURLResponse *http = [task.response isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse *)task.response : nil;
+    NSInteger status = http.statusCode;
+    if (!http || status < 200 || status >= 300) {
+        NSString *body = [NSString stringWithContentsOfURL:location encoding:NSUTF8StringEncoding error:nil];
+        if (body.length > 500) body = [[body substringToIndex:500] stringByAppendingString:@"…"];
+        [NSFileManager.defaultManager removeItemAtURL:location error:nil];
+
+        if (status == 401) {
+            // The access token may have expired between listing and downloading. The next
+            // authorizedRequest refreshes it from the Keychain before retrying.
+            [SGCLDriveClient.shared invalidateAccessToken];
+        }
+        BOOL retryable = (status == 401 || status == 408 || status == 429 || status >= 500);
+        NSString *message = http
+            ? [NSString stringWithFormat:@"Google Drive HTTP %ld: %@", (long)status, body.length ? body : @"Request failed"]
+            : @"Google Drive returned a non-HTTP download response";
+        [self failOrRetry:item message:message retryable:retryable];
+        return;
+    }
+
+    NSURL *destDir = SGCLDownloadManager.destinationDirectory;
+    NSError *directoryError = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtURL:destDir withIntermediateDirectories:YES attributes:nil error:&directoryError]) {
+        [NSFileManager.defaultManager removeItemAtURL:location error:nil];
+        [self failOrRetry:item message:directoryError.localizedDescription ?: @"Could not create Spotify Documents directory" retryable:NO];
+        return;
+    }
+
+    NSURL *dest = [destDir URLByAppendingPathComponent:SGCLSafeName(item.name)];
+    NSError *moveError = nil;
+    if (![NSFileManager.defaultManager moveItemAtURL:location toURL:dest error:&moveError]) {
+        [self failOrRetry:item message:moveError.localizedDescription ?: @"Could not move downloaded file into Spotify Documents" retryable:YES];
+        return;
+    }
+    [self setState:SGCLDownloadDone progress:1 message:nil item:item];
+}
+
+- (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+    SGCLDriveItem *item = self.tasks[@(task.taskIdentifier)];
+    [self.tasks removeObjectForKey:@(task.taskIdentifier)];
+    if (!item || !error) return;
+    // NSURLErrorCancelled is user-initiated; treat as terminal.
+    BOOL retryable = error.code != NSURLErrorCancelled;
+    [self failOrRetry:item message:error.localizedDescription retryable:retryable];
+}
+
+@end
