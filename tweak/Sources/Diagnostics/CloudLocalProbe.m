@@ -125,7 +125,13 @@ static void SGProbeRecord(void) {
         for (UIWindow *w in ((UIWindowScene *)scene).windows) if (w.isKeyWindow) { key = w; break; }
         if (key) break;
     }
-    if (!key) key = UIApplication.sharedApplication.windows.firstObject;
+    if (!key) {
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class]) continue;
+            key = ((UIWindowScene *)scene).windows.firstObject;
+            if (key) break;
+        }
+    }
     UIViewController *root = key.rootViewController;
     while (root.presentedViewController) root = root.presentedViewController;
     SGProbeVC(root, out, 0);
@@ -191,7 +197,13 @@ static void SGProbeInstall(void) {
         }
         if (key) break;
     }
-    if (!key) key = UIApplication.sharedApplication.windows.firstObject;
+    if (!key) {
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class]) continue;
+            key = ((UIWindowScene *)scene).windows.firstObject;
+            if (key) break;
+        }
+    }
     if (!key || objc_getAssociatedObject(key, kProbeInstalledKey)) return;
 
     UILongPressGestureRecognizer *gesture =
