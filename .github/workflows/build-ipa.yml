@@ -1,5 +1,5 @@
 
-name: Build IPA from your own Spotify IPA
+name: Build CloudLocal diagnostic IPA
 
 on:
   workflow_dispatch:
@@ -224,7 +224,7 @@ jobs:
         if: inputs.upload_method != 'filebin'
         uses: actions/upload-artifact@v5
         with:
-          name: spoti-ipa
+          name: spoti-cloudlocal-diagnostic-ipa
           path: out/*.ipa
           if-no-files-found: error
           retention-days: 7
@@ -271,7 +271,7 @@ jobs:
       - name: Build summary
         if: success()
         run: |
-          echo "## Spotify IPA build successful" >> "$GITHUB_STEP_SUMMARY"
+          echo "## CloudLocal diagnostic IPA build successful" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "- Runner: $RUNNER_NAME" >> "$GITHUB_STEP_SUMMARY"
           echo "- Xcode: $(xcodebuild -version | awk '/^Xcode / {print $2}')" >> "$GITHUB_STEP_SUMMARY"
