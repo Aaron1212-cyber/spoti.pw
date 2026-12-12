@@ -1,0 +1,43 @@
+name: Track customization build check
+
+on:
+  push:
+    branches:
+      - feature/local-track-video-customization
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-tweak:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Theos
+        uses: actions/checkout@v5
+        with:
+          repository: theos/theos
+          path: theos
+          submodules: recursive
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install packaging tools
+        run: brew install make dpkg ldid fakeroot
+
+      - name: Check source layering
+        run: ./scripts/check-layers.sh tweak/Sources
+
+      - name: Build tweak package
+        env:
+          THEOS: ${{ github.workspace }}/theos
+        run: env -u MAKELEVEL gmake -C tweak clean package
