@@ -228,7 +228,7 @@ static NSString *SGCLSHA256Base64URL(NSString *input) {
     [items addObject:[NSURLQueryItem queryItemWithName:@"q" value:q]];
     [items addObject:[NSURLQueryItem queryItemWithName:@"includeItemsFromAllDrives" value:@"true"]];
     [items addObject:[NSURLQueryItem queryItemWithName:@"supportsAllDrives" value:@"true"]];
-    [items addObject:[NSURLQueryItem queryItemWithName:@"fields" value:@"nextPageToken,files(id,name,mimeType,size,modifiedTime,shortcutDetails(targetId,targetMimeType))"]] ;
+    [items addObject:[NSURLQueryItem queryItemWithName:@"fields" value:@"nextPageToken,files(id,name,mimeType,size,modifiedTime,thumbnailLink,shortcutDetails(targetId,targetMimeType))"]] ;
     [items addObject:[NSURLQueryItem queryItemWithName:@"pageSize" value:@"100"]];
     [items addObject:[NSURLQueryItem queryItemWithName:@"orderBy" value:@"folder,name_natural"]];
     if (pageToken.length) [items addObject:[NSURLQueryItem queryItemWithName:@"pageToken" value:pageToken]];
@@ -259,6 +259,7 @@ static NSString *SGCLSHA256Base64URL(NSString *input) {
                     NSDictionary *shortcut = f[@"shortcutDetails"];
                     item.targetIdentifier = shortcut[@"targetId"];
                     item.targetMimeType = shortcut[@"targetMimeType"];
+                    item.thumbnailURL = f[@"thumbnailLink"];
                     if ([item.mimeType isEqualToString:@"application/vnd.google-apps.shortcut"] && !item.isFolder && !item.isAudio) continue;
                     item.size = f[@"size"] ? [f[@"size"] longLongValue] : -1;
                     if (f[@"modifiedTime"]) {
