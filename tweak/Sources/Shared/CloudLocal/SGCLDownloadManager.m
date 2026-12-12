@@ -78,6 +78,7 @@ static NSString *SGCLSafeName(NSString *name) {
             [NSFileManager.defaultManager removeItemAtURL:fileURL error:nil];
         }
         [managed removeObjectForKey:identifier];
+        [self.statuses removeObjectForKey:identifier];
         changed = YES;
     }
     if (changed) [NSUserDefaults.standardUserDefaults setObject:managed forKey:kSGCLManagedDownloadsKey];
