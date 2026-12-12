@@ -665,11 +665,12 @@ static void openSpeedPitch(SGRPlayerMenuTakeover *t) {
 static id sg_trackVideoPickerDelegate;
 @interface SGRTrackVideoPickerDelegate : NSObject <UIDocumentPickerDelegate>
 @property (nonatomic, copy) NSString *trackURI;
+@property (nonatomic, weak) UIViewController *presenter;
 @end
 @implementation SGRTrackVideoPickerDelegate
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
  NSURL *url=urls.firstObject; if(!url)return; NSError *error=nil;
- if(!SGTrackCustomizationSetVideo(self.trackURI,url,&error)){ SGLog(@"track customization: import failed: %@",error.localizedDescription); UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Couldn't import video" message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert]; [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]]; [SGTopController() presentViewController:a animated:YES completion:nil]; }
+ if(!SGTrackCustomizationSetVideo(self.trackURI,url,&error)){ SGLog(@"track customization: import failed: %@",error.localizedDescription); UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Couldn't import video" message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert]; [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]]; [self.presenter presentViewController:a animated:YES completion:nil]; }
  sg_trackVideoPickerDelegate=nil;
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { sg_trackVideoPickerDelegate=nil; }
@@ -677,7 +678,7 @@ static id sg_trackVideoPickerDelegate;
 static void openTrackVideoPicker(SGRPlayerMenuTakeover *t) {
  NSString *uri=SGURIString(SGPlayerState().track.URI); UIViewController *player=t.player;
  finish(t,@"Choose a video for this track",^{ if(!uri.length||!player||player.presentedViewController)return;
- SGRTrackVideoPickerDelegate *d=[SGRTrackVideoPickerDelegate new]; d.trackURI=uri; sg_trackVideoPickerDelegate=d;
+ SGRTrackVideoPickerDelegate *d=[SGRTrackVideoPickerDelegate new]; d.trackURI=uri; d.presenter=player; sg_trackVideoPickerDelegate=d;
  UIDocumentPickerViewController *p=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeMovie,UTTypeVideo] asCopy:YES]; p.delegate=d; p.allowsMultipleSelection=NO; [player presentViewController:p animated:YES completion:nil];
  });
 }
