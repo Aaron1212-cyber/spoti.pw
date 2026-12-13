@@ -5,12 +5,6 @@ on:
     branches:
       - feature/cloudlocal-redesigned-library
   workflow_dispatch:
-    inputs:
-      ipa_url:
-        description: "Direct URL to the existing Spoti.pw 0.23.0-beta IPA"
-        required: true
-        default: "https://filebin.net/r39shj0ccw5b1vtk/spoti.pw-0.23.0-beta.ipa"
-        type: string
 
 concurrency:
   group: cloudlocal-library-${{ github.ref }}
@@ -18,6 +12,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   THEOS: ${{ github.workspace }}/theos
@@ -51,23 +46,45 @@ jobs:
           git clone --recursive https://github.com/theos/theos.git "$THEOS"
           echo "THEOS=$THEOS" >> "$GITHUB_ENV"
 
-      - name: Download and validate existing Spoti.pw IPA
+      - name: Download latest successful Spoti.pw IPA artifact
         env:
-          IPA_URL: ${{ inputs.ipa_url || 'https://filebin.net/r39shj0ccw5b1vtk/spoti.pw-0.23.0-beta.ipa' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p work/original work/stage out
-          # Keep curl's default user agent: Filebin may return HTML to browser-style agents.
-          curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
-            --connect-timeout 30 --max-time 600 \
-            --output work/original/input.ipa "$IPA_URL"
+
+          # Reuse the last known-good integrated IPA. This avoids expired Filebin
+          # links and avoids asking for the original IPA again.
+          BASE_RUN_ID="$(gh run list \
+            --workflow build-cloudlocal-library-ipa.yml \
+            --branch feature/cloudlocal-redesigned-library \
+            --status success --limit 20 \
+            --json databaseId --jq '.[0].databaseId')"
+
+          if [[ -z "$BASE_RUN_ID" || "$BASE_RUN_ID" == "null" ]]; then
+            echo "::error::No successful CloudLocal IPA workflow run was found to use as a baseline."
+            exit 1
+          fi
+
+          echo "Using successful baseline workflow run: $BASE_RUN_ID"
+          gh run download "$BASE_RUN_ID" \
+            --name spoti-pw-cloudlocal-library \
+            --dir work/original \
+            --repo "$GITHUB_REPOSITORY"
+
+          BASE_IPA="$(find work/original -maxdepth 1 -type f -name '*.ipa' -print -quit)"
+          if [[ -z "$BASE_IPA" ]]; then
+            echo "::error::The successful workflow artifact did not contain an IPA."
+            find work/original -maxdepth 2 -type f -print
+            exit 1
+          fi
+          cp "$BASE_IPA" work/original/input.ipa
+
           python3 - <<'PY'
           import zipfile
           path = "work/original/input.ipa"
           if not zipfile.is_zipfile(path):
-              with open(path, "rb") as f: sample = f.read(500)
-              print("Non-IPA response:", repr(sample))
-              raise SystemExit("Filebin did not return an IPA archive.")
+              raise SystemExit("Downloaded baseline is not a valid IPA archive.")
           with zipfile.ZipFile(path) as z:
               bad = z.testzip()
               if bad: raise SystemExit("Corrupt IPA member: " + bad)
@@ -158,7 +175,7 @@ jobs:
           name: spoti-pw-cloudlocal-library
           path: out/spoti-pw-cloudlocal-library.ipa
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
       - name: Build summary
         if: success()
@@ -169,5 +186,6 @@ jobs:
             echo "- CloudLocal OAuth callback scheme registered"
             echo "- Replaced: Frameworks/spotifyglass.dylib"
             echo "- Preserved: SpotifyGlassAppGroups.dylib and all other app files"
+            echo "- Baseline: latest successful integrated IPA artifact"
             echo "- Device testing still required"
           } >> "$GITHUB_STEP_SUMMARY"
