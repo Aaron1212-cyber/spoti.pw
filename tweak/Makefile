@@ -47,4 +47,4 @@ before-all::
 
 .PHONY: sg-convert
 sg-convert:
-	@$(SG_CONVERT)/build-ios.sh
+	@bash $(SG_CONVERT)/build-ios.sh
