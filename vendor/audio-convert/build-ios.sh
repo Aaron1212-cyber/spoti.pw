@@ -13,7 +13,8 @@ rm -rf "$WORK" "$INSTALL"
 mkdir -p "$WORK" "$INSTALL/include/FLAC" "$INSTALL/include/lame"
 
 # libFLAC decodes FLAC streams; LAME encodes the resulting PCM as MP3.
-curl -fL --retry 3 https://downloads.xiph.org/releases/flac/flac-1.4.3.tar.xz -o "$WORK/flac.tar.xz"
+curl -fL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 300 \
+  https://github.com/xiph/flac/releases/download/1.4.3/flac-1.4.3.tar.xz -o "$WORK/flac.tar.xz"
 tar -xf "$WORK/flac.tar.xz" -C "$WORK"
 FLAC_SRC="$WORK/flac-1.4.3"
 
@@ -38,7 +39,8 @@ cmake --build "$WORK/flac-build" --target FLAC --parallel "$JOBS"
 FLAC_LIB="$(find "$WORK/flac-build" -name 'libFLAC.a' -type f -print -quit)"
 test -n "$FLAC_LIB"
 
-curl -fL --retry 3 https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz -o "$WORK/lame.tar.gz"
+curl -fL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 300 \
+  https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz -o "$WORK/lame.tar.gz"
 tar -xf "$WORK/lame.tar.gz" -C "$WORK"
 (
   cd "$WORK/lame-3.100"
