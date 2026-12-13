@@ -70,6 +70,35 @@ static NSString *SGCLSafeName(NSString *name) {
     return self.managedDownloads[item.identifier] != nil;
 }
 
+- (NSArray<SGCLDriveItem *> *)downloadedItems {
+    [self purgeExpiredDownloads];
+    NSMutableArray<SGCLDriveItem *> *items = [NSMutableArray array];
+    NSDictionary *managed = self.managedDownloads;
+    for (NSString *identifier in managed) {
+        NSDictionary *entry = managed[identifier];
+        NSString *filename = entry[@"filename"];
+        if (!filename.length) continue;
+        NSURL *fileURL = [[SGCLDownloadManager.destinationDirectory URLByAppendingPathComponent:filename] standardizedURL];
+        NSURL *rootURL = [SGCLDownloadManager.destinationDirectory standardizedURL];
+        if (![fileURL.path hasPrefix:[rootURL.path stringByAppendingString:@"/"]]) continue;
+        NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:fileURL.path error:nil];
+        if (!attributes) continue;
+
+        SGCLDriveItem *item = [SGCLDriveItem new];
+        item.identifier = identifier;
+        item.name = [entry[@"name"] isKindOfClass:NSString.class] ? entry[@"name"] : filename;
+        item.mimeType = [entry[@"mimeType"] isKindOfClass:NSString.class] ? entry[@"mimeType"] :
+            ([filename.pathExtension.lowercaseString isEqualToString:@"mp3"] ? @"audio/mpeg" : @"audio/*");
+        item.size = [attributes[NSFileSize] longLongValue];
+        NSTimeInterval downloadedAt = [entry[@"downloadedAt"] doubleValue];
+        item.modified = downloadedAt > 0 ? [NSDate dateWithTimeIntervalSince1970:downloadedAt] : nil;
+        [items addObject:item];
+    }
+    return [items sortedArrayUsingComparator:^NSComparisonResult(SGCLDriveItem *a, SGCLDriveItem *b) {
+        return [a.name compare:b.name options:NSCaseInsensitiveSearch | NSNumericSearch];
+    }];
+}
+
 - (void)purgeExpiredDownloads {
     NSMutableDictionary *managed = [self managedDownloads];
     NSTimeInterval now = NSDate.date.timeIntervalSince1970;
@@ -258,7 +287,12 @@ static NSString *SGCLSafeName(NSString *name) {
                     return;
                 }
                 NSMutableDictionary *managed = [self managedDownloads];
-                managed[item.identifier] = @{@"filename": dest.lastPathComponent, @"downloadedAt": @(NSDate.date.timeIntervalSince1970)};
+                managed[item.identifier] = @{
+                    @"filename": dest.lastPathComponent,
+                    @"name": dest.lastPathComponent,
+                    @"mimeType": @"audio/mpeg",
+                    @"downloadedAt": @(NSDate.date.timeIntervalSince1970)
+                };
                 [NSUserDefaults.standardUserDefaults setObject:managed forKey:kSGCLManagedDownloadsKey];
                 [self setState:SGCLDownloadDone progress:1 message:@"Converted to MP3 and saved to Local Files." item:item];
             });
@@ -273,7 +307,12 @@ static NSString *SGCLSafeName(NSString *name) {
         return;
     }
     NSMutableDictionary *managed = [self managedDownloads];
-    managed[item.identifier] = @{@"filename": dest.lastPathComponent, @"downloadedAt": @(NSDate.date.timeIntervalSince1970)};
+    managed[item.identifier] = @{
+        @"filename": dest.lastPathComponent,
+        @"name": dest.lastPathComponent,
+        @"mimeType": item.mimeType ?: @"audio/*",
+        @"downloadedAt": @(NSDate.date.timeIntervalSince1970)
+    };
     [NSUserDefaults.standardUserDefaults setObject:managed forKey:kSGCLManagedDownloadsKey];
     [self setState:SGCLDownloadDone progress:1 message:nil item:item];
 }

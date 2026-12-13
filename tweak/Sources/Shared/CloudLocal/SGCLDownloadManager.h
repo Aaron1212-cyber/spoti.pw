@@ -15,6 +15,7 @@ extern NSNotificationName const SGCLDownloadDidChangeNotification;   // object =
 + (instancetype)shared;
 // Spotify's Documents directory (plus SGCLDestinationSubpath): where Local Files looks.
 + (NSURL *)destinationDirectory;
+- (NSArray<SGCLDriveItem *> *)downloadedItems;
 - (SGCLDownloadStatus *)statusForItem:(SGCLDriveItem *)item;
 // A file already running is ignored; a file already on disk is reported done without a download.
 - (void)download:(SGCLDriveItem *)item;
