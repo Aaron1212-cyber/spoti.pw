@@ -58,8 +58,8 @@ jobs:
           BASE_RUN_ID="$(gh run list \
             --workflow build-cloudlocal-library-ipa.yml \
             --branch feature/cloudlocal-redesigned-library \
-            --status success --limit 20 \
-            --json databaseId --jq '.[0].databaseId')"
+            --status completed --limit 30 \
+            --json databaseId,conclusion --jq '[.[] | select(.conclusion == "success")][0].databaseId')"
 
           if [[ -z "$BASE_RUN_ID" || "$BASE_RUN_ID" == "null" ]]; then
             echo "::error::No successful CloudLocal IPA workflow run was found to use as a baseline."
