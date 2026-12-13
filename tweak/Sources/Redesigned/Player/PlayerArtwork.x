@@ -17,7 +17,7 @@ static const CGFloat kPausedScale = 0.84, kPausedScaleReduceMotion = 0.92;
 // The bar's 40pt cover lives in a tilt view of its own; the player's is 354.
 static const CGFloat kCoverMinWidth = 200;
 
-static char kPlateKey;
+static char kPlateKey, kArtworkIdentityKey;
 static NSHashTable<UIView *> *sg_tilts;
 // The cover of each tilt view once found. A frame Spotify sets on a scaled view becomes its scaled
 // size, leaving bounds that no longer match the tilt view's, so the cover is not looked for by size again.
@@ -55,11 +55,18 @@ static UIImageView *imageViewInside(UIView *view) {
 // otherwise the bar's cover). Some player builds leave the large image view empty after a track change.
 static void fillMissingPlayerArtwork(UIView *cover) {
     UIImageView *imageView = imageViewInside(cover);
-    if (!imageView || imageView.image) return;
-    UIImage *artwork = SGRNowPlayingArtwork(NULL, NULL);
-    if (artwork) {
+    if (!imageView) return;
+    NSString *artworkTrack = nil, *identity = nil;
+    UIImage *artwork = SGRNowPlayingArtwork(&artworkTrack, &identity);
+    NSString *playingTrack = SGURIString(SGPlayerState().track.URI);
+    if (!artwork || !identity.length || ![artworkTrack isEqualToString:playingTrack]) return;
+    NSString *shownIdentity = objc_getAssociatedObject(imageView, &kArtworkIdentityKey);
+    BOOL newPicture = ![shownIdentity isEqualToString:identity];
+    BOOL betterResolution = artwork.size.width > imageView.image.size.width + 1;
+    if (newPicture || betterResolution || !imageView.image) {
         imageView.image = artwork;
-        SGLog(@"redesign player: supplied missing cover artwork from the now-playing bridge (%@)", NSStringFromCGSize(artwork.size));
+        objc_setAssociatedObject(imageView, &kArtworkIdentityKey, identity, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        SGLog(@"redesign player: applied now-playing cover (%@, %@)", identity, NSStringFromCGSize(artwork.size));
     }
 }
 
