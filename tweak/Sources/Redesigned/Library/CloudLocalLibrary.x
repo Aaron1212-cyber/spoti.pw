@@ -250,7 +250,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     } else {
         SGCLDownloadStatus *status = [SGCLDownloadManager.shared statusForItem:item];
         if (status.state == SGCLDownloadRunning) {
-            cell.detailLabel.text = status.progress >= 0 ? [NSString stringWithFormat:@"Downloading… %.0f%%", status.progress * 100] : @"Downloading…";
+            cell.detailLabel.text = status.message.length ? status.message : (status.progress >= 0 ? [NSString stringWithFormat:@"Downloading… %.0f%%", status.progress * 100] : @"Downloading…");
         } else if (status.state == SGCLDownloadDone) {
             cell.detailLabel.text = [SGCLDownloadManager.shared canRemoveDownloadedItem:item] ? @"In Spotify Local Files · auto-removes after 5 days" : @"Available in Spotify Local Files";
             cell.accessoryType = UITableViewCellAccessoryCheckmark;
