@@ -18,4 +18,4 @@
 // Spotify's Local Files scanner found it and played it, including after a relaunch.
 #define SGCLDestinationSubpath @""
 
-// CloudLocal albums are real subfolders under SGCLDestinationSubpath.
+// Spotify flattens nested Local Files folders in its UI, so CloudLocal albums are virtual browser groups.
