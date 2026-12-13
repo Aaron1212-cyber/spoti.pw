@@ -7,6 +7,7 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
+#import <math.h>
 
 @interface SGCLDriveCell : UITableViewCell
 @property(nonatomic, strong) UIImageView *coverView;
@@ -402,62 +403,59 @@ static void SGCLOpenBrowser(UIButton *sender) {
 - (void)open:(UIButton *)sender { SGCLOpenBrowser(sender); }
 @end
 
-// Put Drive immediately after Spotify's "Recents" sort label in the controls row,
-// not in the title/header row. The label is found from its live rendered text so
-// this remains aligned if Spotify changes the row's vertical position.
-static UILabel *SGCLFindRecentsLabel(UIView *page) {
-    __block UILabel *found = nil;
+// Insert Drive as a real row at the top of the Library's scrolling collection view.
+// The row is a child of the collection view's scroll content, not the page/header, so it
+// scrolls away with playlists and cannot float over Spotify's Local Files row.
+static char kCloudLocalButtonKey;
+static char kCloudLocalInsetKey;
+
+static UICollectionView *SGCLFindLibraryCollection(UIView *page) {
+    __block UICollectionView *found = nil;
     SGForEachView(page, ^(UIView *view) {
-        if (found || ![view isKindOfClass:UILabel.class]) return;
-        NSString *text = ((UILabel *)view).text.lowercaseString;
-        if ([text containsString:@"recents"] || [text containsString:@"recent"]) found = (UILabel *)view;
+        if (found || ![NSStringFromClass(view.class) containsString:@"YourLibrarySwipeableCollectionViewCellContainer"]) return;
+        for (UIView *ancestor = view.superview; ancestor; ancestor = ancestor.superview) {
+            if ([ancestor isKindOfClass:UICollectionView.class]) { found = (UICollectionView *)ancestor; break; }
+        }
     });
     return found;
 }
 
 static void SGCLInstallLibraryButton(UIView *page) {
-    UILabel *recents = SGCLFindRecentsLabel(page);
-    if (!recents || !recents.window) return;
-
-    // Attach to the full Library view, not Recents' small stack/container.
-    // Using the narrow parent was clamping x to its left edge and covering the text.
-    UIButton *button = objc_getAssociatedObject(page, &kCloudLocalButtonKey);
+    UICollectionView *list = SGCLFindLibraryCollection(page);
+    if (!list) return;
+    UIButton *button = objc_getAssociatedObject(list, &kCloudLocalButtonKey);
     if (!button) {
+        UIEdgeInsets original = list.contentInset;
+        objc_setAssociatedObject(list, &kCloudLocalInsetKey, [NSValue valueWithUIEdgeInsets:original], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         button = [UIButton buttonWithType:UIButtonTypeSystem];
         [button setTitle:@"Drive" forState:UIControlStateNormal];
-        button.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+        [button setImage:[UIImage systemImageNamed:@"cloud"] forState:UIControlStateNormal];
+        button.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
         button.tintColor = UIColor.labelColor;
-        button.backgroundColor = [UIColor.secondarySystemBackgroundColor colorWithAlphaComponent:0.92];
-        button.layer.cornerRadius = 14;
+        button.backgroundColor = [UIColor.secondarySystemBackgroundColor colorWithAlphaComponent:0.96];
+        button.layer.cornerRadius = 12;
         button.clipsToBounds = YES;
         button.accessibilityLabel = @"Open CloudLocal Google Drive";
+        button.contentEdgeInsets = UIEdgeInsetsMake(0, 14, 0, 14);
+        button.imageEdgeInsets = UIEdgeInsetsMake(0, -4, 0, 4);
         [button addTarget:[SGCLLibraryButtonTarget shared] action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
-        [page addSubview:button];
-        objc_setAssociatedObject(page, &kCloudLocalButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    } else if (button.superview != page) {
-        [button removeFromSuperview];
-        [page addSubview:button];
+        [list addSubview:button];
+        objc_setAssociatedObject(list, &kCloudLocalButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UIEdgeInsets inset = original;
+        inset.top += 56.0;
+        list.contentInset = inset;
+        UIEdgeInsets indicators = list.scrollIndicatorInsets;
+        indicators.top += 56.0;
+        list.scrollIndicatorInsets = indicators;
+        // Keep the first playlist row below the inserted Drive row on initial appearance.
+        if (fabs(list.contentOffset.y + original.top) < 2.0) {
+            [list setContentOffset:CGPointMake(list.contentOffset.x, -inset.top) animated:NO];
+        }
     }
-
-    CGRect labelFrame = [recents convertRect:recents.bounds toView:page];
-    CGFloat width = 56.0, height = 30.0, gap = 12.0;
-    CGFloat x = CGRectGetMaxX(labelFrame) + gap;
-    CGFloat y = CGRectGetMidY(labelFrame) - height / 2.0;
-
-    // If the trailing control leaves insufficient room, place Drive just before it
-    // while preserving a clear gap after Recents. Never move it over the label.
-    CGFloat rightInset = 52.0;
-    CGFloat maxX = CGRectGetWidth(page.bounds) - rightInset - width;
-    if (x > maxX) {
-        // On unusually narrow layouts, keep the button immediately after Recents
-        // and allow the trailing control to yield rather than covering the label.
-        x = CGRectGetMaxX(labelFrame) + gap;
-    }
-    CGRect frame = CGRectMake(x, y, width, height);
-    if (!CGRectEqualToRect(button.frame, frame)) button.frame = frame;
-    [page bringSubviewToFront:button];
+    CGFloat width = MIN(140.0, MAX(104.0, CGRectGetWidth(list.bounds) - 24.0));
+    button.frame = CGRectMake(12.0, -56.0, width, 44.0);
+    [list bringSubviewToFront:button];
 }
-
 
 %hook _TtC28YourLibrary_YourLibraryXImpl15YourLibraryView
 - (void)layoutSubviews {
