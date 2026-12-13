@@ -72,6 +72,7 @@ cp "$FLAC_LIB" "$WORK/libFLAC.a"
 cp "$WORK/libmp3lame.a" "$WORK/libmp3lame-final.a"
 cp "$FLAC_SRC/include/FLAC/"*.h "$INSTALL/include/FLAC/"
 cp "$WORK/flac-build/include/FLAC/"*.h "$INSTALL/include/FLAC/" 2>/dev/null || true
-cp "$WORK/lame-3.100/include/lame/lame.h" "$INSTALL/include/lame/lame.h"
+test -f "$WORK/lame-3.100/include/lame.h"
+cp "$WORK/lame-3.100/include/lame.h" "$INSTALL/include/lame/lame.h"
 libtool -static -o "$INSTALL/libsgclconvert.a" "$WORK/libFLAC.a" "$WORK/libmp3lame.a"
 lipo -info "$INSTALL/libsgclconvert.a"
