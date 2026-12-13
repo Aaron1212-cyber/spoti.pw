@@ -5,6 +5,7 @@
 #import "Shared/CloudLocal/SGCLDriveClient.h"
 #import "Shared/CloudLocal/SGCLDownloadManager.h"
 #import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 
 @interface SGCLDriveCell : UITableViewCell
@@ -197,6 +198,39 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
+- (void)loadEmbeddedArtworkForItem:(SGCLDriveItem *)item cell:(SGCLDriveCell *)cell {
+    NSString *fileID = item.targetIdentifier.length ? item.targetIdentifier : item.identifier;
+    NSURLComponents *components = [NSURLComponents componentsWithString:[@"https://www.googleapis.com/drive/v3/files/" stringByAppendingString:fileID]];
+    components.queryItems = @[[NSURLQueryItem queryItemWithName:@"alt" value:@"media"], [NSURLQueryItem queryItemWithName:@"supportsAllDrives" value:@"true"]];
+    NSString *representedID = [item.identifier copy];
+    __weak SGCLDriveCell *weakCell = cell;
+    [SGCLDriveClient.shared authorizedRequestForURL:components.URL completion:^(NSMutableURLRequest *request, NSError *requestError) {
+        if (requestError || !request) return;
+        NSURLSessionDownloadTask *task = [NSURLSession.sharedSession downloadTaskWithRequest:request completionHandler:^(NSURL *location, NSURLResponse *response, NSError *downloadError) {
+            NSHTTPURLResponse *http = [response isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse *)response : nil;
+            if (downloadError || !location || !http || http.statusCode < 200 || http.statusCode >= 300) {
+                if (location) [NSFileManager.defaultManager removeItemAtURL:location error:nil];
+                return;
+            }
+            AVURLAsset *asset = [AVURLAsset URLAssetWithURL:location options:nil];
+            UIImage *artwork = nil;
+            for (AVMetadataItem *metadata in asset.commonMetadata) {
+                if (![metadata.commonKey isEqualToString:AVMetadataCommonKeyArtwork]) continue;
+                NSData *data = metadata.dataValue;
+                if (data.length) artwork = [UIImage imageWithData:data];
+                if (artwork) break;
+            }
+            [NSFileManager.defaultManager removeItemAtURL:location error:nil];
+            if (!artwork) return;
+            [SGCLArtworkCache() setObject:artwork forKey:representedID];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                SGCLDriveCell *current = weakCell;
+                if ([current.representedIdentifier isEqualToString:representedID]) current.coverView.image = artwork;
+            });
+        }];
+        [task resume];
+    }];
+}
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return self.items.count;
 }
@@ -230,20 +264,27 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         NSURL *url = [NSURL URLWithString:item.thumbnailURL];
         if (url) {
             __weak SGCLDriveCell *weakCell = cell;
+            NSString *representedID = [item.identifier copy];
             [SGCLDriveClient.shared authorizedRequestForURL:url completion:^(NSMutableURLRequest *request, NSError *error) {
-                if (error || !request) return;
+                if (error || !request) { [self loadEmbeddedArtworkForItem:item cell:weakCell]; return; }
                 [[NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *downloadError) {
-                    if (downloadError || !data.length) return;
-                    UIImage *artwork = [UIImage imageWithData:data];
-                    if (!artwork) return;
-                    [SGCLArtworkCache() setObject:artwork forKey:item.identifier];
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        SGCLDriveCell *current = weakCell;
-                        if ([current.representedIdentifier isEqualToString:item.identifier]) current.coverView.image = artwork;
-                    });
+                    UIImage *artwork = (!downloadError && data.length) ? [UIImage imageWithData:data] : nil;
+                    if (artwork) {
+                        [SGCLArtworkCache() setObject:artwork forKey:representedID];
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            SGCLDriveCell *current = weakCell;
+                            if ([current.representedIdentifier isEqualToString:representedID]) current.coverView.image = artwork;
+                        });
+                    } else {
+                        dispatch_async(dispatch_get_main_queue(), ^{ [self loadEmbeddedArtworkForItem:item cell:weakCell]; });
+                    }
                 }] resume];
             }];
+        } else {
+            [self loadEmbeddedArtworkForItem:item cell:cell];
         }
+    } else if (!item.isFolder) {
+        [self loadEmbeddedArtworkForItem:item cell:cell];
     }
     return cell;
 }
