@@ -152,8 +152,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import zipfile
+          import plistlib, zipfile
           old, new = "work/original/input.ipa", "out/spoti-pw-cloudlocal-library.ipa"
+          scheme = "com.googleusercontent.apps.918514204698-pgvalo3njfe4jhhn2fhcq4ka50g027nj"
           with zipfile.ZipFile(old) as a, zipfile.ZipFile(new) as b:
               A = {n for n in a.namelist() if not n.endswith("/")}
               B = {n for n in b.namelist() if not n.endswith("/")}
@@ -161,12 +162,17 @@ jobs:
               changed = [n for n in sorted(A) if a.read(n) != b.read(n)]
               dylibs = [n for n in changed if n.endswith("/Frameworks/spotifyglass.dylib")]
               plists = [n for n in changed if n.endswith(".app/Info.plist")]
-              if len(changed) != 2 or len(dylibs) != 1 or len(plists) != 1:
+              if len(dylibs) != 1 or len(plists) > 1 or len(changed) not in (1, 2):
                   raise SystemExit("Unexpected changed files: " + repr(changed))
+              info_path = next(n for n in B if n.endswith(".app/Info.plist"))
+              info = plistlib.loads(b.read(info_path))
+              schemes = [s for item in info.get("CFBundleURLTypes", []) for s in item.get("CFBundleURLSchemes", [])]
+              if scheme not in schemes:
+                  raise SystemExit("CloudLocal Google OAuth callback scheme is missing.")
               groups = next(n for n in A if n.endswith("/Frameworks/SpotifyGlassAppGroups.dylib"))
               assert a.read(groups) == b.read(groups)
               print("Verified changed files:", changed)
-              print("AppGroups shim and all other app files are byte-identical.")
+              print("OAuth callback is present; AppGroups shim and all unrelated app files are byte-identical.")
           PY
 
       - name: Upload IPA for AltStore
