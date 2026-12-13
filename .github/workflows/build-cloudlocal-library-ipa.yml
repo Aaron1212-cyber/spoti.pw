@@ -19,7 +19,7 @@ env:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - name: Checkout CloudLocal integration branch
@@ -38,7 +38,13 @@ jobs:
           set -euo pipefail
           brew install make dpkg ldid
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK: $SDK_VERSION"
+          SDK_MAJOR="${SDK_VERSION%%.*}"
+          if [[ "$SDK_MAJOR" -lt 26 ]]; then
+            echo "::error::iOS 26 or newer SDK is required; found $SDK_VERSION."
+            exit 1
+          fi
 
       - name: Install Theos
         run: |
