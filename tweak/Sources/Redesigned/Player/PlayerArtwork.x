@@ -42,6 +42,27 @@ static UIView *coverIn(UIView *tilt) {
     return nil;
 }
 
+static UIImageView *imageViewInside(UIView *view) {
+    if ([view isKindOfClass:UIImageView.class]) return (UIImageView *)view;
+    for (UIView *child in view.subviews) {
+        UIImageView *found = imageViewInside(child);
+        if (found) return found;
+    }
+    return nil;
+}
+
+// The bridge has the best picture available for the playing track (exact Spotify image when fetched,
+// otherwise the bar's cover). Some player builds leave the large image view empty after a track change.
+static void fillMissingPlayerArtwork(UIView *cover) {
+    UIImageView *imageView = imageViewInside(cover);
+    if (!imageView || imageView.image) return;
+    UIImage *artwork = SGRNowPlayingArtwork(NULL, NULL);
+    if (artwork) {
+        imageView.image = artwork;
+        SGLog(@"redesign player: supplied missing cover artwork from the now-playing bridge (%@)", NSStringFromCGSize(artwork.size));
+    }
+}
+
 static BOOL inCoverCell(UIView *tilt) {
     static Class cell;
     if (!cell) cell = NSClassFromString(@"_TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl");
@@ -186,6 +207,7 @@ static void scaleEveryCover(BOOL animated) {
     if (tilt.bounds.size.width < kCoverMinWidth || !inCoverCell(tilt)) return;
     UIView *cover = coverIn(tilt);
     if (!cover) return;
+    fillMissingPlayerArtwork(cover);
     [sg_tilts addObject:tilt];
     // The cover fills the tilt view (01.txt:37); bounds and center, unlike a frame, hold under the scale.
     CGRect bounds = tilt.bounds;
@@ -255,6 +277,9 @@ static SGRPlayerArtworkWatcher *sg_artworkWatcher;
     sg_gone = [NSHashTable weakObjectsHashTable];
     sg_artworkWatcher = [SGRPlayerArtworkWatcher new];
     SGAddPlayerStateObserver(sg_artworkWatcher);
+    [NSNotificationCenter.defaultCenter addObserverForName:SGRNowPlayingArtworkDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        for (UIView *tilt in sg_tilts.allObjects) fillMissingPlayerArtwork(coverIn(tilt));
+    }];
     SGRObservePlayerTransition(sg_artworkWatcher, ^(id owner) {
         scaleEveryCover(YES);
     }, ^(id owner) {
