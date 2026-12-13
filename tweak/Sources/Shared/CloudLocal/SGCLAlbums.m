@@ -4,12 +4,24 @@
 NSNotificationName const SGCLAlbumsDidChangeNotification = @"spotifyglass.cloudlocal.albums";
 static NSString *const kSGCLAlbumsKey = @"spotifyglass.cloudlocal.albums";
 static NSString *const kSGCLAlbumAssignmentsKey = @"spotifyglass.cloudlocal.albumAssignments";
+static NSString *const kSGCLManagedDownloadsKey = @"spotifyglass.cloudlocal.managedDownloads";
 
 static NSString *SGCLCleanAlbumName(NSString *name) {
     NSString *clean = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (clean.length <= 80) return clean;
     NSRange range = [clean rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 80)];
     return [clean substringWithRange:range];
+}
+
+static NSString *SGCLSafeFolderName(NSString *name) {
+    NSMutableString *safe = [NSMutableString string];
+    for (NSUInteger i = 0; i < name.length; i++) {
+        unichar c = [name characterAtIndex:i];
+        [safe appendString:(c == '/' || c == ':' || c == '\\' || c < 32) ? @"_" : [NSString stringWithCharacters:&c length:1]];
+    }
+    NSString *t = [safe stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    while ([t hasPrefix:@"."]) t = [t substringFromIndex:1];
+    return t.length ? t : @"Album";
 }
 
 @interface SGCLAlbums ()
@@ -50,6 +62,74 @@ static NSString *SGCLCleanAlbumName(NSString *name) {
     return [saved isKindOfClass:NSDictionary.class] ? saved : @{};
 }
 
+- (NSMutableDictionary<NSString *, NSDictionary *> *)managedDownloads {
+    NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:kSGCLManagedDownloadsKey];
+    return [saved isKindOfClass:NSDictionary.class] ? [saved mutableCopy] : [NSMutableDictionary dictionary];
+}
+
+- (NSURL *)uniqueDestinationInDirectory:(NSURL *)directory forFilename:(NSString *)filename {
+    NSURL *target = [directory URLByAppendingPathComponent:filename isDirectory:NO];
+    NSFileManager *files = NSFileManager.defaultManager;
+    if (![files fileExistsAtPath:target.path]) return target;
+
+    NSString *base = [filename stringByDeletingPathExtension];
+    NSString *extension = filename.pathExtension;
+    for (NSInteger i = 2; i < 10000; i++) {
+        NSString *candidateName = extension.length
+            ? [NSString stringWithFormat:@"%@ %ld.%@", base, (long)i, extension]
+            : [NSString stringWithFormat:@"%@ %ld", base, (long)i];
+        target = [directory URLByAppendingPathComponent:candidateName isDirectory:NO];
+        if (![files fileExistsAtPath:target.path]) return target;
+    }
+    return nil;
+}
+
+- (BOOL)moveIdentifier:(NSString *)identifier toAlbum:(NSString *)album {
+    NSMutableDictionary<NSString *, NSDictionary *> *managed = [self managedDownloads];
+    NSDictionary *entry = managed[identifier];
+    NSString *relativeName = [entry[@"filename"] isKindOfClass:NSString.class] ? entry[@"filename"] : nil;
+    if (!relativeName.length) return NO;
+
+    NSURL *root = [SGCLDownloadManager.destinationDirectory standardizedURL];
+    NSURL *source = [root URLByAppendingPathComponent:relativeName isDirectory:NO];
+    NSFileManager *files = NSFileManager.defaultManager;
+    if (![files fileExistsAtPath:source.path]) return NO;
+
+    NSURL *directory = root;
+    NSString *folderName = album.length ? SGCLSafeFolderName(album) : nil;
+    if (folderName.length) {
+        directory = [root URLByAppendingPathComponent:folderName isDirectory:YES];
+        NSError *directoryError = nil;
+        if (![files createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:&directoryError]) return NO;
+    }
+
+    NSString *filename = source.lastPathComponent;
+    NSString *sourceParent = [[source URLByDeletingLastPathComponent] standardizedURL].path;
+    NSString *targetParent = [directory standardizedURL].path;
+    NSURL *target = [sourceParent isEqualToString:targetParent]
+        ? source
+        : [self uniqueDestinationInDirectory:directory forFilename:filename];
+    if (!target) return NO;
+
+    if (![target.path isEqualToString:source.path]) {
+        NSError *moveError = nil;
+        if (![files moveItemAtURL:source toURL:target error:&moveError]) return NO;
+    }
+
+    NSString *newRelativeName = folderName.length
+        ? [folderName stringByAppendingPathComponent:target.lastPathComponent]
+        : target.lastPathComponent;
+    NSMutableDictionary *updatedEntry = [entry mutableCopy];
+    updatedEntry[@"filename"] = newRelativeName;
+    managed[identifier] = updatedEntry;
+    [NSUserDefaults.standardUserDefaults setObject:managed forKey:kSGCLManagedDownloadsKey];
+    return YES;
+}
+
+- (void)moveIdentifierToRoot:(NSString *)identifier {
+    [self moveIdentifier:identifier toAlbum:nil];
+}
+
 - (NSArray<NSString *> *)albumNames {
     return [[self storedNames] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
 }
@@ -80,10 +160,17 @@ static NSString *SGCLCleanAlbumName(NSString *name) {
     [names removeObject:existing];
     NSMutableDictionary *map = [[self assignments] mutableCopy];
     for (NSString *identifier in map.allKeys) {
-        if ([map[identifier] isEqual:existing]) [map removeObjectForKey:identifier];
+        if ([map[identifier] isEqual:existing]) {
+            [self moveIdentifierToRoot:identifier];
+            [map removeObjectForKey:identifier];
+        }
     }
     [NSUserDefaults.standardUserDefaults setObject:names forKey:kSGCLAlbumsKey];
     [NSUserDefaults.standardUserDefaults setObject:map forKey:kSGCLAlbumAssignmentsKey];
+    NSString *folderName = SGCLSafeFolderName(existing);
+    NSURL *folder = [[SGCLDownloadManager.destinationDirectory standardizedURL] URLByAppendingPathComponent:folderName isDirectory:YES];
+    NSArray<NSURL *> *remaining = [NSFileManager.defaultManager contentsOfDirectoryAtURL:folder includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
+    if (remaining.count == 0) [NSFileManager.defaultManager removeItemAtURL:folder error:nil];
     [NSNotificationCenter.defaultCenter postNotificationName:SGCLAlbumsDidChangeNotification object:nil];
 }
 
@@ -97,8 +184,13 @@ static NSString *SGCLCleanAlbumName(NSString *name) {
     if (!identifier.length) return;
     NSMutableDictionary *map = [[self assignments] mutableCopy];
     NSString *name = album.length ? [self createAlbumNamed:album] : nil;
-    if (name) map[identifier] = name;
-    else [map removeObjectForKey:identifier];
+    if (![self moveIdentifier:identifier toAlbum:name]) {
+        [map removeObjectForKey:identifier];
+    } else if (name) {
+        map[identifier] = name;
+    } else {
+        [map removeObjectForKey:identifier];
+    }
     [NSUserDefaults.standardUserDefaults setObject:map forKey:kSGCLAlbumAssignmentsKey];
     [NSNotificationCenter.defaultCenter postNotificationName:SGCLAlbumsDidChangeNotification object:nil];
 }

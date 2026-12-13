@@ -18,4 +18,4 @@
 // Spotify's Local Files scanner found it and played it, including after a relaunch.
 #define SGCLDestinationSubpath @""
 
-// Nested folders are unconfirmed, so CloudLocal albums group tracks in the browser without moving files.
+// CloudLocal albums are real subfolders under SGCLDestinationSubpath.
