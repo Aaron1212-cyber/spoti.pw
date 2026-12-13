@@ -48,6 +48,7 @@ tar -xf "$WORK/lame.tar.gz" -C "$WORK"
     LDFLAGS="-arch arm64 -isysroot $SDK -miphoneos-version-min=16.0" \
     ./configure --host=aarch64-apple-darwin --prefix="$WORK/lame-install" \
       --enable-static --disable-shared --disable-frontend --disable-decoder
+  test -s config.h
   mkdir -p "$WORK/lame-objects"
   SOURCES=(
     VbrTag.c bitstream.c encoder.c fft.c gain_analysis.c id3tag.c lame.c
@@ -55,13 +56,16 @@ tar -xf "$WORK/lame.tar.gz" -C "$WORK"
     set_get.c tables.c takehiro.c util.c vbrquantize.c version.c
   )
   for source in "${SOURCES[@]}"; do
+    test -f "libmp3lame/$source"
     echo "Compiling LAME encoder source: $source"
     "$CC" -c "libmp3lame/$source" -o "$WORK/lame-objects/${source%.c}.o" \
       -O2 -arch arm64 -isysroot "$SDK" -miphoneos-version-min=16.0 \
       -DHAVE_CONFIG_H -I. -Iinclude -Ilibmp3lame \
       -include stdlib.h -include string.h -include strings.h
   done
-  libtool -static -o "$WORK/libmp3lame.a" "$WORK"/lame-objects/*.o
+  rm -f "$WORK/libmp3lame.a"
+  xcrun --sdk iphoneos libtool -static -o "$WORK/libmp3lame.a" "$WORK"/lame-objects/*.o
+  test -s "$WORK/libmp3lame.a"
 )
 
 cp "$FLAC_LIB" "$WORK/libFLAC.a"
