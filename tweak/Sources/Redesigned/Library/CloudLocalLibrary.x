@@ -436,17 +436,19 @@ static void SGCLInstallLibraryButton(UIView *page) {
         button.layer.cornerRadius = 12;
         button.clipsToBounds = YES;
         button.accessibilityLabel = @"Open CloudLocal Google Drive";
-        button.contentEdgeInsets = UIEdgeInsetsMake(0, 14, 0, 14);
-        button.imageEdgeInsets = UIEdgeInsetsMake(0, -4, 0, 4);
+        UIButtonConfiguration *configuration = [UIButtonConfiguration plainButtonConfiguration];
+        configuration.contentInsets = NSDirectionalEdgeInsetsMake(0, 14, 0, 14);
+        configuration.imagePadding = 4;
+        button.configuration = configuration;
         [button addTarget:[SGCLLibraryButtonTarget shared] action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
         [list addSubview:button];
         objc_setAssociatedObject(list, &kCloudLocalButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         UIEdgeInsets inset = original;
         inset.top += 56.0;
         list.contentInset = inset;
-        UIEdgeInsets indicators = list.scrollIndicatorInsets;
+        UIEdgeInsets indicators = list.verticalScrollIndicatorInsets;
         indicators.top += 56.0;
-        list.scrollIndicatorInsets = indicators;
+        list.verticalScrollIndicatorInsets = indicators;
         // Keep the first playlist row below the inserted Drive row on initial appearance.
         if (fabs(list.contentOffset.y + original.top) < 2.0) {
             [list setContentOffset:CGPointMake(list.contentOffset.x, -inset.top) animated:NO];
