@@ -52,7 +52,21 @@ tar -xf "$WORK/lame.tar.gz" -C "$WORK"
 )
 
 cp "$FLAC_LIB" "$WORK/libFLAC.a"
-cp "$WORK/lame-install/lib/libmp3lame.a" "$WORK/libmp3lame.a"
+# LAME's autotools install layout varies across macOS runner versions.
+# Prefer the installed archive, then fall back to the build-tree libtool archive.
+LAME_LIB=""
+for candidate in \
+  "$WORK/lame-install/lib/libmp3lame.a" \
+  "$WORK/lame-3.100/libmp3lame/.libs/libmp3lame.a" \
+  "$WORK/lame-3.100/libmp3lame/.libs/libmp3lame.la"; do
+  if [ -f "$candidate" ]; then LAME_LIB="$candidate"; break; fi
+done
+if [ -z "$LAME_LIB" ]; then
+  echo "Could not locate the LAME static library. Build tree:"
+  find "$WORK/lame-3.100" -name '*mp3lame*' -maxdepth 5 -print
+  exit 1
+fi
+cp "$LAME_LIB" "$WORK/libmp3lame.a"
 cp "$FLAC_SRC/include/FLAC/"*.h "$INSTALL/include/FLAC/"
 cp "$WORK/flac-build/include/FLAC/"*.h "$INSTALL/include/FLAC/" 2>/dev/null || true
 cp "$WORK/lame-install/include/lame/lame.h" "$INSTALL/include/lame/lame.h"
