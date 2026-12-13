@@ -512,8 +512,8 @@ static void SGCLOpenBrowser(UIButton *sender) {
 - (void)open:(UIButton *)sender { SGCLOpenBrowser(sender); }
 @end
 
-// Keep Drive attached to the sticky header, below Spotify's filter chips.
-
+// Anchor Drive to the filter row in page coordinates; the sticky header can have a shorter
+// frame than its filter-chip child, so anchoring to the header itself is unreliable.
 static UICollectionView *SGCLFindLibraryCollection(UIView *page) {
     __block UICollectionView *found = nil;
     SGForEachView(page, ^(UIView *view) {
@@ -527,15 +527,15 @@ static UICollectionView *SGCLFindLibraryCollection(UIView *page) {
 
 static void SGCLInstallLibraryButton(UIView *page) {
     UICollectionView *list = SGCLFindLibraryCollection(page);
-    UIView *header = nil;
-    for (UIView *subview in page.subviews) {
-        if ([NSStringFromClass(subview.class) containsString:@"YourLibraryHeaderView"]) {
-            header = subview;
-            break;
-        }
-    }
-    if (!list || !header) return;
-    UIButton *button = objc_getAssociatedObject(header, &kCloudLocalButtonKey);
+    __block UIView *chips = nil;
+    SGForEachView(page, ^(UIView *view) {
+        if (!chips && [NSStringFromClass(view.class) containsString:@"YourLibraryHeaderContentFiltersView"]) chips = view;
+    });
+    if (!list || !chips || chips.bounds.size.height <= 0) return;
+
+    CGRect chipsFrame = SGFrameIn(chips, page);
+    if (CGRectIsNull(chipsFrame) || CGRectIsEmpty(chipsFrame)) return;
+    UIButton *button = objc_getAssociatedObject(page, &kCloudLocalButtonKey);
     if (!button) {
         UIEdgeInsets original = list.contentInset;
         button = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -552,9 +552,8 @@ static void SGCLInstallLibraryButton(UIView *page) {
         configuration.imagePadding = 4;
         button.configuration = configuration;
         [button addTarget:[SGCLLibraryButtonTarget shared] action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
-        header.clipsToBounds = NO;
-        [header addSubview:button];
-        objc_setAssociatedObject(header, &kCloudLocalButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [page addSubview:button];
+        objc_setAssociatedObject(page, &kCloudLocalButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         UIEdgeInsets inset = original;
         inset.top += 56.0;
         list.contentInset = inset;
@@ -566,17 +565,9 @@ static void SGCLInstallLibraryButton(UIView *page) {
             [list setContentOffset:CGPointMake(list.contentOffset.x, -inset.top) animated:NO];
         }
     }
-    CGFloat width = MIN(140.0, MAX(104.0, CGRectGetWidth(list.bounds) - 24.0));
-    UIView *chips = nil;
-    for (UIView *subview in header.subviews) {
-        if ([NSStringFromClass(subview.class) containsString:@"YourLibraryHeaderContentFiltersView"]) {
-            chips = subview;
-            break;
-        }
-    }
-    CGFloat buttonTop = chips ? CGRectGetMaxY(SGFrameIn(chips, header)) : CGRectGetMaxY(header.bounds);
-    button.frame = CGRectMake(12.0, buttonTop + 8.0, width, 44.0);
-    [header bringSubviewToFront:button];
+    CGFloat width = MIN(140.0, MAX(104.0, CGRectGetWidth(page.bounds) - 24.0));
+    button.frame = CGRectMake(12.0, CGRectGetMaxY(chipsFrame) + 8.0, width, 44.0);
+    [page bringSubviewToFront:button];
 }
 
 %hook _TtC28YourLibrary_YourLibraryXImpl15YourLibraryView
