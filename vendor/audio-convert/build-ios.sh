@@ -42,33 +42,31 @@ curl -fL --retry 3 https://downloads.sourceforge.net/project/lame/lame/3.100/lam
 tar -xf "$WORK/lame.tar.gz" -C "$WORK"
 (
   cd "$WORK/lame-3.100"
-  ./configure --host=aarch64-apple-darwin --prefix="$WORK/lame-install" \
-    --enable-static --disable-shared --disable-frontend --disable-decoder \
-    CC="$CC" \
-    CFLAGS="-O2 -arch arm64 -isysroot $SDK -miphoneos-version-min=16.0" \
-    LDFLAGS="-arch arm64 -isysroot $SDK -miphoneos-version-min=16.0"
-  make -j"$JOBS"
-  make install
+  # Configure generates config.h. Compile encoder sources directly because old LAME 3.100
+  # libtool rules can emit empty .la placeholders on current macOS/Xcode runners.
+  CC="$CC" CFLAGS="-O2 -arch arm64 -isysroot $SDK -miphoneos-version-min=16.0" \
+    LDFLAGS="-arch arm64 -isysroot $SDK -miphoneos-version-min=16.0" \
+    ./configure --host=aarch64-apple-darwin --prefix="$WORK/lame-install" \
+      --enable-static --disable-shared --disable-frontend --disable-decoder
+  mkdir -p "$WORK/lame-objects"
+  SOURCES=(
+    VbrTag.c bitstream.c encoder.c fft.c gain_analysis.c id3tag.c lame.c
+    newmdct.c presets.c psymodel.c quantize.c quantize_pvt.c reservoir.c
+    set_get.c tables.c takehiro.c util.c vbrquantize.c version.c
+  )
+  for source in "${SOURCES[@]}"; do
+    echo "Compiling LAME encoder source: $source"
+    "$CC" -c "libmp3lame/$source" -o "$WORK/lame-objects/${source%.c}.o" \
+      -O2 -arch arm64 -isysroot "$SDK" -miphoneos-version-min=16.0 \
+      -DHAVE_CONFIG_H -I. -Iinclude -Ilibmp3lame
+  done
+  libtool -static -o "$WORK/libmp3lame.a" "$WORK"/lame-objects/*.o
 )
 
 cp "$FLAC_LIB" "$WORK/libFLAC.a"
-# LAME's autotools install layout varies across macOS runner versions.
-# Prefer the installed archive, then fall back to the build-tree libtool archive.
-LAME_LIB=""
-for candidate in \
-  "$WORK/lame-install/lib/libmp3lame.a" \
-  "$WORK/lame-3.100/libmp3lame/.libs/libmp3lame.a" \
-  "$WORK/lame-3.100/libmp3lame/.libs/libmp3lame.la"; do
-  if [ -f "$candidate" ]; then LAME_LIB="$candidate"; break; fi
-done
-if [ -z "$LAME_LIB" ]; then
-  echo "Could not locate the LAME static library. Build tree:"
-  find "$WORK/lame-3.100" -name '*mp3lame*' -maxdepth 5 -print
-  exit 1
-fi
-cp "$LAME_LIB" "$WORK/libmp3lame.a"
+cp "$WORK/libmp3lame.a" "$WORK/libmp3lame-final.a"
 cp "$FLAC_SRC/include/FLAC/"*.h "$INSTALL/include/FLAC/"
 cp "$WORK/flac-build/include/FLAC/"*.h "$INSTALL/include/FLAC/" 2>/dev/null || true
-cp "$WORK/lame-install/include/lame/lame.h" "$INSTALL/include/lame/lame.h"
+cp "$WORK/lame-3.100/include/lame/lame.h" "$INSTALL/include/lame/lame.h"
 libtool -static -o "$INSTALL/libsgclconvert.a" "$WORK/libFLAC.a" "$WORK/libmp3lame.a"
 lipo -info "$INSTALL/libsgclconvert.a"
