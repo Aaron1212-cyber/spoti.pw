@@ -121,10 +121,16 @@ static NSString *SGCLSafeName(NSString *name) {
     SGCLDownloadStatus *s = self.statuses[item.identifier];
     if (s) return s;
     s = [SGCLDownloadStatus new];
-    BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:
-        [[SGCLDownloadManager.destinationDirectory URLByAppendingPathComponent:SGCLSafeName(item.name)] path]];
+    NSDictionary *managedEntry = self.managedDownloads[item.identifier];
+    NSString *managedFilename = managedEntry[@"filename"];
+    BOOL exists = managedFilename.length &&
+        [NSFileManager.defaultManager fileExistsAtPath:[[SGCLDownloadManager.destinationDirectory URLByAppendingPathComponent:managedFilename] path]];
+    if (!exists) {
+        exists = [NSFileManager.defaultManager fileExistsAtPath:
+            [[SGCLDownloadManager.destinationDirectory URLByAppendingPathComponent:SGCLSafeName(item.name)] path]];
+    }
     s.state = exists ? SGCLDownloadDone : SGCLDownloadIdle;
-    s.message = exists ? @"Already in Local Files" : nil;
+    s.message = exists ? @"Available in Spotify Local Files" : nil;
     return s;
 }
 
