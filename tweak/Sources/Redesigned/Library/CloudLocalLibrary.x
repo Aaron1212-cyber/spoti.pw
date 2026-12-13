@@ -512,9 +512,7 @@ static void SGCLOpenBrowser(UIButton *sender) {
 - (void)open:(UIButton *)sender { SGCLOpenBrowser(sender); }
 @end
 
-// Keep Drive in the collection's scroll content, below Spotify's sticky title and filter chips.
-static char kCloudLocalButtonKey;
-static char kCloudLocalInsetKey;
+// Keep Drive attached to the sticky header, below Spotify's filter chips.
 
 static UICollectionView *SGCLFindLibraryCollection(UIView *page) {
     __block UICollectionView *found = nil;
@@ -537,13 +535,9 @@ static void SGCLInstallLibraryButton(UIView *page) {
         }
     }
     if (!list || !header) return;
-    UIButton *button = objc_getAssociatedObject(list, &kCloudLocalButtonKey);
+    UIButton *button = objc_getAssociatedObject(header, &kCloudLocalButtonKey);
     if (!button) {
         UIEdgeInsets original = list.contentInset;
-        objc_setAssociatedObject(list, &kCloudLocalInsetKey, [NSValue valueWithUIEdgeInsets:original], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        CGFloat headerBottom = CGRectGetMaxY(SGFrameIn(header, list));
-        CGFloat buttonTop = MAX(0, headerBottom) + 8.0;
-        CGFloat addedTopInset = buttonTop - original.top + 56.0;
         button = [UIButton buttonWithType:UIButtonTypeSystem];
         [button setTitle:@"Drive" forState:UIControlStateNormal];
         [button setImage:[UIImage systemImageNamed:@"cloud"] forState:UIControlStateNormal];
@@ -558,13 +552,14 @@ static void SGCLInstallLibraryButton(UIView *page) {
         configuration.imagePadding = 4;
         button.configuration = configuration;
         [button addTarget:[SGCLLibraryButtonTarget shared] action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
-        [list addSubview:button];
-        objc_setAssociatedObject(list, &kCloudLocalButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        header.clipsToBounds = NO;
+        [header addSubview:button];
+        objc_setAssociatedObject(header, &kCloudLocalButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         UIEdgeInsets inset = original;
-        inset.top += addedTopInset;
+        inset.top += 56.0;
         list.contentInset = inset;
         UIEdgeInsets indicators = list.verticalScrollIndicatorInsets;
-        indicators.top += addedTopInset;
+        indicators.top += 56.0;
         list.verticalScrollIndicatorInsets = indicators;
         // Keep the first playlist row below the inserted Drive row on initial appearance.
         if (fabs(list.contentOffset.y + original.top) < 2.0) {
@@ -572,8 +567,16 @@ static void SGCLInstallLibraryButton(UIView *page) {
         }
     }
     CGFloat width = MIN(140.0, MAX(104.0, CGRectGetWidth(list.bounds) - 24.0));
-    button.frame = CGRectMake(12.0, -56.0, width, 44.0);
-    [list bringSubviewToFront:button];
+    UIView *chips = nil;
+    for (UIView *subview in header.subviews) {
+        if ([NSStringFromClass(subview.class) containsString:@"YourLibraryHeaderContentFiltersView"]) {
+            chips = subview;
+            break;
+        }
+    }
+    CGFloat buttonTop = chips ? CGRectGetMaxY(SGFrameIn(chips, header)) : CGRectGetMaxY(header.bounds);
+    button.frame = CGRectMake(12.0, buttonTop + 8.0, width, 44.0);
+    [header bringSubviewToFront:button];
 }
 
 %hook _TtC28YourLibrary_YourLibraryXImpl15YourLibraryView
