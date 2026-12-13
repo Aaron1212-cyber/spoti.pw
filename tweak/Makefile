@@ -25,14 +25,17 @@ spotifyglass_LOGOS_DEFAULT_GENERATOR := internal
 # vendor/audio/build/ios/, which `clean` leaves alone and later builds only update. Listed as an object file
 # it is a prerequisite of the link and linked in; only the two files using it see its headers.
 SG_AUDIO := ../vendor/audio
+SG_CONVERT := ../vendor/audio-convert
 spotifyglass_OBJ_FILES := $(SG_AUDIO)/build/ios/libsgaudio.a
+spotifyglass_OBJ_FILES += $(SG_CONVERT)/build/ios/libsgclconvert.a
+spotifyglass_CFLAGS += -I$(SG_CONVERT)/build/ios/include
 Sources/Shared/AudioEffects/SGDSPCrossfeed.m_CFLAGS := -isystem $(SG_AUDIO)/libbs2b
 Sources/Shared/AudioEffects/SGDSPLiveprog.m_CFLAGS := -isystem $(SG_AUDIO)/wdl/eel2
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
 # The library is brought up to date before the tweak's instance builds, so the link finds it current.
-spotifyglass.all.tweak.variables: sg-audio
+spotifyglass.all.tweak.variables: sg-audio sg-convert
 .PHONY: sg-audio
 sg-audio:
 	@$(MAKE) --no-print-directory -C $(SG_AUDIO) PLATFORM=ios
@@ -41,3 +44,7 @@ sg-audio:
 # A copy of tweak/ made without the scripts beside it builds unchecked.
 before-all::
 	@if [ -x ../scripts/check-layers.sh ]; then ../scripts/check-layers.sh Sources; fi
+
+.PHONY: sg-convert
+sg-convert:
+	@$(SG_CONVERT)/build-ios.sh
