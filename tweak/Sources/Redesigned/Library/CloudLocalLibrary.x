@@ -1,14 +1,11 @@
-// CloudLocal entry point and embedded Google Drive browser for Redesigned Your Library.
+// CloudLocal's Google Drive and downloaded-audio browser.
 // All downloaded audio is delegated to SGCLDownloadManager, which writes into Spotify Documents.
-#import "Core/SGCore.h"
-#import "Redesigned/Kit/SGRKit.h"
+#import "Shared/CloudLocal/SGCLBrowser.h"
 #import "Shared/CloudLocal/SGCLDriveClient.h"
 #import "Shared/CloudLocal/SGCLDownloadManager.h"
 #import "Shared/CloudLocal/SGCLAlbums.h"
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
-#import <objc/runtime.h>
-#import <math.h>
 
 @interface SGCLDriveCell : UITableViewCell
 @property(nonatomic, strong) UIImageView *coverView;
@@ -717,13 +714,6 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 
 @end
 
-static char kCloudLocalButtonKey;
-
-@interface SGCLLibraryButtonTarget : NSObject
-+ (instancetype)shared;
-- (void)open:(UIButton *)sender;
-@end
-
 static UIViewController *SGCLTopController(UIView *view) {
     UIResponder *responder = view;
     while (responder && ![responder isKindOfClass:UIViewController.class]) responder = responder.nextResponder;
@@ -732,91 +722,11 @@ static UIViewController *SGCLTopController(UIView *view) {
     return controller;
 }
 
-static void SGCLOpenBrowser(UIButton *sender) {
-    UIViewController *presenter = SGCLTopController(sender);
+void SGCLPresentBrowserFromView(UIView *source) {
+    UIViewController *presenter = SGCLTopController(source);
     if (!presenter || presenter.presentedViewController) return;
     SGCLBrowserController *browser = [SGCLBrowserController new];
     UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:browser];
     navigation.modalPresentationStyle = UIModalPresentationPageSheet;
     [presenter presentViewController:navigation animated:YES completion:nil];
-}
-
-@implementation SGCLLibraryButtonTarget
-+ (instancetype)shared {
-    static SGCLLibraryButtonTarget *target;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{ target = [SGCLLibraryButtonTarget new]; });
-    return target;
-}
-- (void)open:(UIButton *)sender { SGCLOpenBrowser(sender); }
-@end
-
-// Anchor Drive to the filter row in page coordinates; the sticky header can have a shorter
-// frame than its filter-chip child, so anchoring to the header itself is unreliable.
-static UICollectionView *SGCLFindLibraryCollection(UIView *page) {
-    __block UICollectionView *found = nil;
-    SGForEachView(page, ^(UIView *view) {
-        if (found || ![NSStringFromClass(view.class) containsString:@"YourLibrarySwipeableCollectionViewCellContainer"]) return;
-        for (UIView *ancestor = view.superview; ancestor; ancestor = ancestor.superview) {
-            if ([ancestor isKindOfClass:UICollectionView.class]) { found = (UICollectionView *)ancestor; break; }
-        }
-    });
-    return found;
-}
-
-static void SGCLInstallLibraryButton(UIView *page) {
-    UICollectionView *list = SGCLFindLibraryCollection(page);
-    __block UIView *chips = nil;
-    SGForEachView(page, ^(UIView *view) {
-        if (!chips && [NSStringFromClass(view.class) containsString:@"YourLibraryHeaderContentFiltersView"]) chips = view;
-    });
-    if (!list || !chips || chips.bounds.size.height <= 0) return;
-
-    CGRect chipsFrame = SGFrameIn(chips, page);
-    if (CGRectIsNull(chipsFrame) || CGRectIsEmpty(chipsFrame)) return;
-    UIButton *button = objc_getAssociatedObject(page, &kCloudLocalButtonKey);
-    if (!button) {
-        UIEdgeInsets original = list.contentInset;
-        button = [UIButton buttonWithType:UIButtonTypeSystem];
-        [button setTitle:@"Drive" forState:UIControlStateNormal];
-        [button setImage:[UIImage systemImageNamed:@"cloud"] forState:UIControlStateNormal];
-        button.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-        button.tintColor = UIColor.labelColor;
-        button.backgroundColor = [UIColor.secondarySystemBackgroundColor colorWithAlphaComponent:0.96];
-        button.layer.cornerRadius = 12;
-        button.clipsToBounds = YES;
-        button.accessibilityLabel = @"Open CloudLocal Google Drive";
-        UIButtonConfiguration *configuration = [UIButtonConfiguration plainButtonConfiguration];
-        configuration.contentInsets = NSDirectionalEdgeInsetsMake(0, 14, 0, 14);
-        configuration.imagePadding = 4;
-        button.configuration = configuration;
-        [button addTarget:[SGCLLibraryButtonTarget shared] action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
-        [page addSubview:button];
-        objc_setAssociatedObject(page, &kCloudLocalButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        UIEdgeInsets inset = original;
-        inset.top += 56.0;
-        list.contentInset = inset;
-        UIEdgeInsets indicators = list.verticalScrollIndicatorInsets;
-        indicators.top += 56.0;
-        list.verticalScrollIndicatorInsets = indicators;
-        // Keep the first playlist row below the inserted Drive row on initial appearance.
-        if (fabs(list.contentOffset.y + original.top) < 2.0) {
-            [list setContentOffset:CGPointMake(list.contentOffset.x, -inset.top) animated:NO];
-        }
-    }
-    CGFloat width = MIN(140.0, MAX(104.0, CGRectGetWidth(page.bounds) - 24.0));
-    button.frame = CGRectMake(12.0, CGRectGetMaxY(chipsFrame) + 8.0, width, 44.0);
-    [page bringSubviewToFront:button];
-}
-
-%hook _TtC28YourLibrary_YourLibraryXImpl15YourLibraryView
-- (void)layoutSubviews {
-    %orig;
-    if (SGRedesignedUI()) SGCLInstallLibraryButton((UIView *)self);
-}
-%end
-
-%ctor {
-    if (!SGRedesignedUI()) return;
-    %init;
 }
