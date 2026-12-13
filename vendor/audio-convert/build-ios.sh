@@ -58,7 +58,8 @@ tar -xf "$WORK/lame.tar.gz" -C "$WORK"
     echo "Compiling LAME encoder source: $source"
     "$CC" -c "libmp3lame/$source" -o "$WORK/lame-objects/${source%.c}.o" \
       -O2 -arch arm64 -isysroot "$SDK" -miphoneos-version-min=16.0 \
-      -DHAVE_CONFIG_H -I. -Iinclude -Ilibmp3lame
+      -DHAVE_CONFIG_H -I. -Iinclude -Ilibmp3lame \
+      -include stdlib.h -include string.h -include strings.h
   done
   libtool -static -o "$WORK/libmp3lame.a" "$WORK"/lame-objects/*.o
 )
