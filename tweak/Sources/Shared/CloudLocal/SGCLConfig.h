@@ -17,3 +17,5 @@
 // CloudLocalFetch v0.1.0: it placed a test MP3 directly in Spotify's Documents root (depth 0), and
 // Spotify's Local Files scanner found it and played it, including after a relaunch.
 #define SGCLDestinationSubpath @""
+
+// Nested folders are unconfirmed, so CloudLocal albums group tracks in the browser without moving files.

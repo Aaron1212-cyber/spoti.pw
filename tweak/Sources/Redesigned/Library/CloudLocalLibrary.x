@@ -4,6 +4,7 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Shared/CloudLocal/SGCLDriveClient.h"
 #import "Shared/CloudLocal/SGCLDownloadManager.h"
+#import "Shared/CloudLocal/SGCLAlbums.h"
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
@@ -61,6 +62,8 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 @property(nonatomic, copy) NSString *folderName;
 @property(nonatomic, copy) NSString *query;
 @property(nonatomic, strong) NSArray<SGCLDriveItem *> *items;
+@property(nonatomic, strong) NSArray<NSString *> *sectionTitles;                 // "" = no header
+@property(nonatomic, strong) NSArray<NSArray<SGCLDriveItem *> *> *sectionRows;   // what the table shows
 @property(nonatomic, strong) NSDictionary<NSString *, NSArray<SGCLDriveItem *> *> *variantsByIdentifier;
 @property(nonatomic, strong) UITableView *table;
 @property(nonatomic, strong) UISearchBar *search;
@@ -76,6 +79,8 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 - (instancetype)init {
     if ((self = [super init])) {
         _items = @[];
+        _sectionTitles = @[];
+        _sectionRows = @[];
         _variantsByIdentifier = @{};
         _folderName = @"My Drive";
     }
@@ -125,6 +130,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     self.spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     self.navigationItem.titleView = self.spinner;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(downloadChanged:) name:SGCLDownloadDidChangeNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(downloadChanged:) name:SGCLAlbumsDidChangeNotification object:nil];
     if (SGCLDriveClient.shared.signedIn) [self loadItems];
     else [self showSignedOut];
 }
@@ -135,6 +141,8 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 
 - (void)showSignedOut {
     self.items = @[];
+    self.sectionTitles = @[];
+    self.sectionRows = @[];
     self.variantsByIdentifier = @{};
     [self.table reloadData];
     [self.spinner stopAnimating];
@@ -184,6 +192,9 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         self.navigationItem.titleView = nil;
         self.title = @"Downloaded";
         NSArray<SGCLDriveItem *> *results = [SGCLDownloadManager.shared downloadedItems];
+        NSMutableSet<NSString *> *downloadedIDs = [NSMutableSet set];
+        for (SGCLDriveItem *downloaded in results) if (downloaded.identifier.length) [downloadedIDs addObject:downloaded.identifier];
+        [SGCLAlbums.shared pruneKeepingIdentifiers:downloadedIDs];
         if (self.query.length) {
             NSString *needle = self.query.lowercaseString;
             results = [results filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(SGCLDriveItem *item, NSDictionary *bindings) {
@@ -250,6 +261,35 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     }
     self.items = visible;
     self.variantsByIdentifier = variants;
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    NSMutableArray<NSArray<SGCLDriveItem *> *> *rows = [NSMutableArray array];
+    if (self.showingDownloads && visible.count) {
+        NSMutableDictionary<NSString *, NSMutableArray<SGCLDriveItem *> *> *byAlbum = [NSMutableDictionary dictionary];
+        NSMutableArray<SGCLDriveItem *> *loose = [NSMutableArray array];
+        for (SGCLDriveItem *track in visible) {
+            NSString *album = [SGCLAlbums.shared albumForIdentifier:track.identifier];
+            if (!album) { [loose addObject:track]; continue; }
+            NSMutableArray<SGCLDriveItem *> *group = byAlbum[album];
+            if (!group) { group = [NSMutableArray array]; byAlbum[album] = group; }
+            [group addObject:track];
+        }
+        BOOL hasAlbums = byAlbum.count > 0 || (!self.query.length && [SGCLAlbums.shared albumNames].count > 0);
+        for (NSString *album in [SGCLAlbums.shared albumNames]) {
+            NSArray<SGCLDriveItem *> *group = byAlbum[album];
+            if (!group && self.query.length) continue;
+            [titles addObject:album];
+            [rows addObject:group ?: @[]];
+        }
+        if (loose.count) {
+            [titles addObject:(hasAlbums ? @"No Album" : @"")];
+            [rows addObject:loose];
+        }
+    } else if (visible.count) {
+        [titles addObject:@""];
+        [rows addObject:visible];
+    }
+    self.sectionTitles = titles;
+    self.sectionRows = rows;
     if (!visible.count) {
         UILabel *empty = [UILabel new];
         empty.text = emptyMessage;
@@ -309,15 +349,31 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         [task resume];
     }];
 }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return self.sectionRows.count;
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return self.items.count;
+    return section < (NSInteger)self.sectionRows.count ? self.sectionRows[section].count : 0;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    NSString *title = section < (NSInteger)self.sectionTitles.count ? self.sectionTitles[section] : nil;
+    return title.length ? title : nil;
+}
+
+- (SGCLDriveItem *)itemAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section >= (NSInteger)self.sectionRows.count) return nil;
+    NSArray<SGCLDriveItem *> *rows = self.sectionRows[indexPath.section];
+    return indexPath.row < (NSInteger)rows.count ? rows[indexPath.row] : nil;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     static NSString *reuse = @"CloudLocalDriveItem";
     SGCLDriveCell *cell = [tableView dequeueReusableCellWithIdentifier:reuse];
     if (!cell) cell = [[SGCLDriveCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:reuse];
-    SGCLDriveItem *item = self.items[indexPath.row];
+    SGCLDriveItem *item = [self itemAtIndexPath:indexPath];
+    if (!item) return cell;
     cell.representedIdentifier = item.identifier;
     NSArray<SGCLDriveItem *> *variants = self.variantsByIdentifier[item.identifier];
     cell.nameLabel.text = variants.count > 1 ? [item.name stringByDeletingPathExtension] : (item.name ?: @"Untitled");
@@ -378,7 +434,8 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    SGCLDriveItem *item = self.items[indexPath.row];
+    SGCLDriveItem *item = [self itemAtIndexPath:indexPath];
+    if (!item) return;
     if (item.isFolder) {
         SGCLBrowserController *next = [SGCLBrowserController new];
         next.folderID = item.targetIdentifier.length ? item.targetIdentifier : item.identifier;
@@ -415,8 +472,8 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 }
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
-    SGCLDriveItem *item = self.items[indexPath.row];
-    if (item.isFolder || ![SGCLDownloadManager.shared canRemoveDownloadedItem:item]) return nil;
+    SGCLDriveItem *item = [self itemAtIndexPath:indexPath];
+    if (!item || item.isFolder || ![SGCLDownloadManager.shared canRemoveDownloadedItem:item]) return nil;
     __weak typeof(self) weakSelf = self;
     UIContextualAction *remove = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Remove" handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
         [SGCLDownloadManager.shared removeDownloadedItem:item completion:^(NSError *error) {
@@ -427,6 +484,68 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     }];
     remove.image = [UIImage systemImageNamed:@"trash"];
     return [UISwipeActionsConfiguration configurationWithActions:@[remove]];
+}
+
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView leadingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
+    SGCLDriveItem *item = [self itemAtIndexPath:indexPath];
+    if (!item || item.isFolder || !item.isAudio || self.variantsByIdentifier[item.identifier].count > 1) return nil;
+    __weak typeof(self) weakSelf = self;
+    UIContextualAction *album = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Album" handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
+        [weakSelf chooseAlbumForItem:item sourceView:sourceView];
+        completionHandler(YES);
+    }];
+    album.image = [UIImage systemImageNamed:@"rectangle.stack.badge.plus"];
+    album.backgroundColor = UIColor.systemIndigoColor;
+    return [UISwipeActionsConfiguration configurationWithActions:@[album]];
+}
+
+// Files stay in Documents root so Spotify Local Files continues to discover them.
+- (void)chooseAlbumForItem:(SGCLDriveItem *)item sourceView:(UIView *)sourceView {
+    SGCLDownloadStatus *status = [SGCLDownloadManager.shared statusForItem:item];
+    BOOL tracked = [SGCLDownloadManager.shared canRemoveDownloadedItem:item];
+    if (status.state == SGCLDownloadDone && !tracked) {
+        [self showError:[NSError errorWithDomain:@"SGCLDownloadError" code:2 userInfo:@{NSLocalizedDescriptionKey:@"This file is in Local Files but was not downloaded by CloudLocal, so it can't be put in an album."}]];
+        return;
+    }
+    NSString *current = [SGCLAlbums.shared albumForIdentifier:item.identifier];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Album" message:item.name preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    void (^apply)(NSString *) = ^(NSString *album) {
+        if (tracked) {
+            [SGCLAlbums.shared assignIdentifier:item.identifier toAlbum:album];
+        } else {
+            [SGCLAlbums.shared setPendingAlbum:album forItem:item];
+            [SGCLDownloadManager.shared download:item];
+            [weakSelf.table reloadData];
+        }
+    };
+    for (NSString *name in [SGCLAlbums.shared albumNames]) {
+        NSString *title = [name isEqualToString:current] ? [@"✓ " stringByAppendingString:name] : name;
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { apply(name); }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"New Album…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        UIAlertController *prompt = [UIAlertController alertControllerWithTitle:@"New Album" message:nil preferredStyle:UIAlertControllerStyleAlert];
+        [prompt addTextFieldWithConfigurationHandler:^(UITextField *field) {
+            field.placeholder = @"Album name";
+            field.autocapitalizationType = UITextAutocapitalizationTypeWords;
+        }];
+        [prompt addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+        [prompt addAction:[UIAlertAction actionWithTitle:@"Create" style:UIAlertActionStyleDefault handler:^(UIAlertAction *create) {
+            NSString *name = [SGCLAlbums.shared createAlbumNamed:prompt.textFields.firstObject.text];
+            if (name) apply(name);
+        }]];
+        [weakSelf presentViewController:prompt animated:YES completion:nil];
+    }]];
+    if (current.length && tracked) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Remove from Album" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { apply(nil); }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"Delete Album “%@”", current] style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            [SGCLAlbums.shared deleteAlbumNamed:current];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    UIPopoverPresentationController *popover = sheet.popoverPresentationController;
+    if (popover) { popover.sourceView = sourceView ?: self.view; popover.sourceRect = (sourceView ?: self.view).bounds; }
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 
