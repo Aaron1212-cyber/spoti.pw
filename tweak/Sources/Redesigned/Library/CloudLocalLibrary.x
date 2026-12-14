@@ -592,6 +592,12 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         }];
         toggle.backgroundColor = active ? UIColor.systemOrangeColor : UIColor.systemGreenColor;
         UIContextualAction *removeAlbum = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Delete" handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
+            NSError *restoreError = [SGCLDownloadManager.shared setAlbum:album active:YES];
+            if (restoreError) {
+                [weakSelf showError:restoreError];
+                completionHandler(NO);
+                return;
+            }
             [SGCLAlbums.shared deleteAlbumNamed:album];
             [weakSelf loadItems];
             completionHandler(YES);
