@@ -461,7 +461,8 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         NSUInteger count = [self.albumTrackCounts[album] unsignedIntegerValue];
         cell.representedIdentifier = album;
         cell.nameLabel.text = album.length ? album : @"No Album";
-        cell.detailLabel.text = [NSString stringWithFormat:@"%lu %@", (unsigned long)count, count == 1 ? @"song" : @"songs"];
+        BOOL active = [SGCLDownloadManager.shared isAlbumActive:album];
+        cell.detailLabel.text = [NSString stringWithFormat:@"%lu %@ · %@", (unsigned long)count, count == 1 ? @"song" : @"songs", active ? @"Active in Spotify" : @"Inactive"];
         cell.coverView.image = [UIImage systemImageNamed:@"folder.fill"];
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
@@ -582,12 +583,20 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         NSString *album = self.albumFolderNames[indexPath.row];
         if (!album.length) return nil;
         __weak typeof(self) weakSelf = self;
+        BOOL active = [SGCLDownloadManager.shared isAlbumActive:album];
+        UIContextualAction *toggle = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:(active ? @"Deactivate" : @"Activate") handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
+            NSError *error = [SGCLDownloadManager.shared setAlbum:album active:!active];
+            if (error) [weakSelf showError:error];
+            [weakSelf loadItems];
+            completionHandler(error == nil);
+        }];
+        toggle.backgroundColor = active ? UIColor.systemOrangeColor : UIColor.systemGreenColor;
         UIContextualAction *removeAlbum = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Delete" handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
             [SGCLAlbums.shared deleteAlbumNamed:album];
             [weakSelf loadItems];
             completionHandler(YES);
         }];
-        return [UISwipeActionsConfiguration configurationWithActions:@[removeAlbum]];
+        return [UISwipeActionsConfiguration configurationWithActions:@[removeAlbum, toggle]];
     }
     SGCLDriveItem *item = [self itemAtIndexPath:indexPath];
     if (!item || item.isFolder || ![SGCLDownloadManager.shared canRemoveDownloadedItem:item]) return nil;

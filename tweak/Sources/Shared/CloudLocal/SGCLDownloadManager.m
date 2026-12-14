@@ -1,5 +1,6 @@
 #import "SGCLDownloadManager.h"
 #import "SGCLConfig.h"
+#import "SGCLAlbums.h"
 #import "SGCLAudioConverter.h"
 #import <math.h>
 #import <UIKit/UIKit.h>
@@ -7,6 +8,7 @@
 NSNotificationName const SGCLDownloadDidChangeNotification = @"spotifyglass.cloudlocal.download";
 static const int kMaxAttempts = 3;
 static NSString *const kSGCLManagedDownloadsKey = @"spotifyglass.cloudlocal.managedDownloads";
+static NSString *const kSGCLInactiveAlbumsKey = @"spotifyglass.cloudlocal.inactiveAlbums";
 static const NSTimeInterval kSGCLDownloadLifetime = 5.0 * 24.0 * 60.0 * 60.0;
 
 @implementation SGCLDownloadStatus
@@ -57,6 +59,55 @@ static NSString *SGCLSafeName(NSString *name) {
     return SGCLDestinationSubpath.length ? [docs URLByAppendingPathComponent:SGCLDestinationSubpath isDirectory:YES] : docs;
 }
 
+
++ (NSURL *)inactiveDirectory {
+    NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *directory = [[support URLByAppendingPathComponent:@"CloudLocal/Inactive" isDirectory:YES] URLByStandardizingPath];
+    [NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:nil];
+    return directory;
+}
+
+- (NSURL *)managedURLForEntry:(NSDictionary *)entry inactive:(BOOL)inactive {
+    NSString *filename = [entry[@"filename"] isKindOfClass:NSString.class] ? entry[@"filename"] : nil;
+    if (!filename.length || ![filename.lastPathComponent isEqualToString:filename]) return nil;
+    NSURL *root = inactive ? [SGCLDownloadManager inactiveDirectory] : SGCLDownloadManager.destinationDirectory;
+    NSURL *url = [[root URLByAppendingPathComponent:filename] standardizedURL];
+    return [url.path hasPrefix:[root.path stringByAppendingString:@"/"]] ? url : nil;
+}
+
+- (BOOL)isAlbumActive:(NSString *)album {
+    if (!album.length) return YES;
+    NSArray *inactive = [NSUserDefaults.standardUserDefaults arrayForKey:kSGCLInactiveAlbumsKey] ?: @[];
+    return ![inactive containsObject:album];
+}
+
+- (NSError *)setAlbum:(NSString *)album active:(BOOL)active {
+    if (!album.length) return [NSError errorWithDomain:@"SGCLDownloadError" code:10 userInfo:@{NSLocalizedDescriptionKey:@"No album was selected."}];
+    NSMutableArray *inactiveAlbums = [[NSUserDefaults.standardUserDefaults arrayForKey:kSGCLInactiveAlbumsKey] mutableCopy] ?: [NSMutableArray array];
+    if (active) [inactiveAlbums removeObject:album];
+    else if (![inactiveAlbums containsObject:album]) [inactiveAlbums addObject:album];
+
+    NSMutableDictionary *managed = [self managedDownloads];
+    for (NSString *identifier in managed.allKeys) {
+        if (![[SGCLAlbums.shared albumForIdentifier:identifier] isEqualToString:album]) continue;
+        NSDictionary *entry = managed[identifier];
+        NSURL *source = [self managedURLForEntry:entry inactive:!active];
+        NSURL *destination = [self managedURLForEntry:entry inactive:active];
+        if (!source || !destination || ![NSFileManager.defaultManager fileExistsAtPath:source.path]) continue;
+        if ([NSFileManager.defaultManager fileExistsAtPath:destination.path]) {
+            return [NSError errorWithDomain:@"SGCLDownloadError" code:12 userInfo:@{NSLocalizedDescriptionKey:@"A file with the same name already exists in the destination. No file was overwritten."}];
+        }
+        NSError *moveError = nil;
+        if (![NSFileManager.defaultManager moveItemAtURL:source toURL:destination error:&moveError]) {
+            return moveError ?: [NSError errorWithDomain:@"SGCLDownloadError" code:11 userInfo:@{NSLocalizedDescriptionKey:@"Could not change album availability."}];
+        }
+    }
+    [NSUserDefaults.standardUserDefaults setObject:inactiveAlbums forKey:kSGCLInactiveAlbumsKey];
+    [NSUserDefaults.standardUserDefaults setObject:managed forKey:kSGCLManagedDownloadsKey];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGCLDownloadDidChangeNotification object:nil];
+    return nil;
+}
+
 - (void)applicationDidBecomeActive:(NSNotification *)note {
     [self purgeExpiredDownloads];
 }
@@ -78,9 +129,10 @@ static NSString *SGCLSafeName(NSString *name) {
         NSDictionary *entry = managed[identifier];
         NSString *filename = entry[@"filename"];
         if (!filename.length) continue;
-        NSURL *fileURL = [[SGCLDownloadManager.destinationDirectory URLByAppendingPathComponent:filename] standardizedURL];
-        NSURL *rootURL = [SGCLDownloadManager.destinationDirectory standardizedURL];
-        if (![fileURL.path hasPrefix:[rootURL.path stringByAppendingString:@"/"]]) continue;
+        NSURL *fileURL = [self managedURLForEntry:entry inactive:NO];
+        NSURL *inactiveURL = [self managedURLForEntry:entry inactive:YES];
+        if (!fileURL || !inactiveURL) continue;
+        if (![NSFileManager.defaultManager fileExistsAtPath:fileURL.path]) fileURL = inactiveURL;
         NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:fileURL.path error:nil];
         if (!attributes) continue;
 
@@ -108,11 +160,10 @@ static NSString *SGCLSafeName(NSString *name) {
         NSString *filename = entry[@"filename"];
         NSTimeInterval downloadedAt = [entry[@"downloadedAt"] doubleValue];
         if (!filename.length || downloadedAt <= 0 || now - downloadedAt < kSGCLDownloadLifetime) continue;
-        NSURL *fileURL = [[SGCLDownloadManager.destinationDirectory URLByAppendingPathComponent:filename] standardizedURL];
-        NSURL *rootURL = [SGCLDownloadManager.destinationDirectory standardizedURL];
-        if ([fileURL.path hasPrefix:[rootURL.path stringByAppendingString:@"/"]]) {
-            [NSFileManager.defaultManager removeItemAtURL:fileURL error:nil];
-        }
+        NSURL *fileURL = [self managedURLForEntry:entry inactive:NO];
+        NSURL *inactiveURL = [self managedURLForEntry:entry inactive:YES];
+        if (fileURL && [NSFileManager.defaultManager fileExistsAtPath:fileURL.path]) [NSFileManager.defaultManager removeItemAtURL:fileURL error:nil];
+        if (inactiveURL && [NSFileManager.defaultManager fileExistsAtPath:inactiveURL.path]) [NSFileManager.defaultManager removeItemAtURL:inactiveURL error:nil];
         [managed removeObjectForKey:identifier];
         [self.statuses removeObjectForKey:identifier];
         changed = YES;
@@ -129,13 +180,11 @@ static NSString *SGCLSafeName(NSString *name) {
         return;
     }
     NSString *filename = entry[@"filename"];
-    NSURL *fileURL = [[SGCLDownloadManager.destinationDirectory URLByAppendingPathComponent:filename] standardizedURL];
-    NSURL *rootURL = [SGCLDownloadManager.destinationDirectory standardizedURL];
+    NSURL *fileURL = [self managedURLForEntry:entry inactive:NO];
+    NSURL *inactiveURL = [self managedURLForEntry:entry inactive:YES];
     NSError *error = nil;
-    if ([fileURL.path hasPrefix:[rootURL.path stringByAppendingString:@"/"]] &&
-        [NSFileManager.defaultManager fileExistsAtPath:fileURL.path]) {
-        [NSFileManager.defaultManager removeItemAtURL:fileURL error:&error];
-    }
+    if (fileURL && [NSFileManager.defaultManager fileExistsAtPath:fileURL.path]) [NSFileManager.defaultManager removeItemAtURL:fileURL error:&error];
+    if (!error && inactiveURL && [NSFileManager.defaultManager fileExistsAtPath:inactiveURL.path]) [NSFileManager.defaultManager removeItemAtURL:inactiveURL error:&error];
     if (!error) {
         [managed removeObjectForKey:item.identifier];
         [NSUserDefaults.standardUserDefaults setObject:managed forKey:kSGCLManagedDownloadsKey];
@@ -153,7 +202,8 @@ static NSString *SGCLSafeName(NSString *name) {
     NSDictionary *managedEntry = self.managedDownloads[item.identifier];
     NSString *managedFilename = managedEntry[@"filename"];
     BOOL exists = managedFilename.length &&
-        [NSFileManager.defaultManager fileExistsAtPath:[[SGCLDownloadManager.destinationDirectory URLByAppendingPathComponent:managedFilename] path]];
+        ([NSFileManager.defaultManager fileExistsAtPath:[[SGCLDownloadManager.destinationDirectory URLByAppendingPathComponent:managedFilename] path]] ||
+         [NSFileManager.defaultManager fileExistsAtPath:[[SGCLDownloadManager.inactiveDirectory URLByAppendingPathComponent:managedFilename] path]]);
     if (!exists) {
         exists = [NSFileManager.defaultManager fileExistsAtPath:
             [[SGCLDownloadManager.destinationDirectory URLByAppendingPathComponent:SGCLSafeName(item.name)] path]];

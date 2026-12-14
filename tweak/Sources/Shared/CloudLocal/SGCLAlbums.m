@@ -84,6 +84,10 @@ static NSString *SGCLCleanAlbumName(NSString *name) {
     }
     [NSUserDefaults.standardUserDefaults setObject:names forKey:kSGCLAlbumsKey];
     [NSUserDefaults.standardUserDefaults setObject:map forKey:kSGCLAlbumAssignmentsKey];
+    if (name.length && ![SGCLDownloadManager.shared isAlbumActive:name]) {
+        NSError *activationError = [SGCLDownloadManager.shared setAlbum:name active:NO];
+        if (activationError) NSLog(@"[CloudLocal] Could not keep inactive album out of Local Files: %@", activationError);
+    }
     [NSNotificationCenter.defaultCenter postNotificationName:SGCLAlbumsDidChangeNotification object:nil];
 }
 

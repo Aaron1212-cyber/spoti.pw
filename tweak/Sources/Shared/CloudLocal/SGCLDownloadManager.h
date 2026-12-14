@@ -23,4 +23,6 @@ extern NSNotificationName const SGCLDownloadDidChangeNotification;   // object =
 // Only removes files downloaded and tracked by CloudLocal.
 - (BOOL)canRemoveDownloadedItem:(SGCLDriveItem *)item;
 - (void)removeDownloadedItem:(SGCLDriveItem *)item completion:(void (^)(NSError *error))completion;
+- (BOOL)isAlbumActive:(NSString *)album;
+- (NSError *)setAlbum:(NSString *)album active:(BOOL)active;
 @end
