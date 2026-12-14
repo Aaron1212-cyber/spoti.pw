@@ -99,6 +99,7 @@ void SGArtworkFetch(NSString *identifier, NSString *address, void (^done)(NSURL 
 
 NSURLSessionTask *SGArtworkFetchAside(NSString *identifier, NSString *address, void (^done)(NSURL *file, NSString *note)) {
     NSURL *remote = address.length ? [NSURL URLWithString:address] : nil;
+    if (remote.isFileURL) { done([NSFileManager.defaultManager fileExistsAtPath:remote.path] ? remote : nil, @"local video"); return nil; }
     if (!remote) {
         done(nil, @"no address");
         return nil;

@@ -131,8 +131,17 @@ jobs:
 
           echo "Download completed."
 
-          if ! unzip -tq "$DOWNLOAD" >/dev/null; then
-            echo "::error::Downloaded file is not a valid IPA archive."
+          if ! unzip -tq "$DOWNLOAD" >/dev/null 2>&1; then
+            FILE_TYPE="$(file -b "$DOWNLOAD" 2>/dev/null || true)"
+            FIRST_LINE="$(head -c 240 "$DOWNLOAD" | tr '\n' ' ' | tr '\r' ' ')"
+            echo "::error title=Invalid IPA download::The supplied URL did not return a valid .ipa archive."
+            echo "Detected file type: ${FILE_TYPE:-unknown}"
+            if [[ "$IPA_URL" == *github.com/*/actions/runs/* || "$IPA_URL" == *github.com/*/actions/runs/*/job/* ]]; then
+              echo "::error::You supplied a GitHub Actions run/job webpage URL, not an IPA download URL. Open the source run's Artifacts section and use its actual downloadable IPA artifact, or provide the original direct IPA file URL."
+            else
+              echo "::error::Use a direct download URL to the decrypted Spotify 9.1.78 .ipa file. A GitHub Actions run page, repository page, or HTML preview is not a valid IPA URL."
+            fi
+            echo "Response preview (first 240 bytes): $FIRST_LINE"
             exit 1
           fi
 

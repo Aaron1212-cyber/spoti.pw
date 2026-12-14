@@ -7,6 +7,7 @@
 #import "Shared/LockScreenArtwork/LockScreenArtwork.h"
 #import "Shared/LockScreenArtwork/SGArtworkFile.h"
 #import "Shared/LockScreenArtwork/SGCanvas.h"
+#import "Shared/TrackCustomization/SGTrackCustomization.h"
 #import "Player.h"
 
 static const NSTimeInterval kFadeIn = 0.6, kFadeOut = 0.45, kDimChange = 0.3;
@@ -449,7 +450,7 @@ static void prefetchNext(void);
 static void find(NSString *uri, SPTPlayerTrack *track, SGCanvas *canvas) {
     if (!uri || sg_found[uri] || [sg_looking containsObject:uri]) return;
     [sg_looking addObject:uri];
-    walk(uri, track, canvas, SGArtworkOrderFor(SGRKeyPlayerArtworkSources), 0, ^(NSURL *file, NSString *source, NSString *note) {
+    walk(uri, track, canvas, SGArtworkOrderForTrack(SGRKeyPlayerArtworkSources, uri), 0, ^(NSURL *file, NSString *source, NSString *note) {
         [sg_looking removeObject:uri];
         if (!stillWanted(uri)) return;
         SGRPlayerFound *found = [SGRPlayerFound new];
@@ -707,11 +708,16 @@ static void spotifyVideo(id owner, BOOL attached) {
 %ctor {
     if (!SGRedesignedUI()) return;
     %init;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     sg_found = [NSMutableDictionary dictionary];
     sg_looking = [NSMutableSet set];
+    [center addObserverForName:SGTrackCustomizationDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        NSString *changed = [note.object isKindOfClass:NSString.class] ? note.object : nil;
+        NSString *current = SGURIString(SGPlayerState().track.URI);
+        if (!changed || [changed isEqualToString:current]) { if (current) { [sg_found removeObjectForKey:current]; [sg_looking removeObject:current]; find(current, SGPlayerState().track, canvasOf(SGPlayerState().track)); } update(); }
+    }];
     sg_watcher = [SGRPlayerAnimatedWatcher new];
     SGAddPlayerStateObserver(sg_watcher);
-    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     sg_picked = SGRPlayerBackgroundStyle() == SGRPlayerBackgroundAnimated;
     [center addObserverForName:SGRPlayerBackgroundDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         sg_picked = SGRPlayerBackgroundStyle() == SGRPlayerBackgroundAnimated;

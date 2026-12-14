@@ -2,9 +2,16 @@
 // takes a clip under, and putting one there.
 #import <MediaPlayer/MediaPlayer.h>
 #import "LockScreenArtwork.h"
+#import "Shared/TrackCustomization/SGTrackCustomization.h"
+#import "SGCanvas.h"
 
 NSString *const SGArtworkSourceSpotify = @"spotify";
 NSString *const SGArtworkSourceApple = @"applemusic";
+NSArray<NSString *> *SGArtworkOrderForTrack(NSString *key, NSString *trackURI) {
+ NSMutableArray *order = [NSMutableArray array];
+ if (SGTrackCustomizationVideoURL(trackURI)) [order addObject:@"custom"];
+ [order addObjectsFromArray:SGArtworkOrderFor(key)]; return order;
+}
 
 NSArray<NSString *> *SGArtworkOrderFor(NSString *key) {
     id stored = [NSUserDefaults.standardUserDefaults arrayForKey:key];
