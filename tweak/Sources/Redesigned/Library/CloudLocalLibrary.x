@@ -64,6 +64,8 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 @property(nonatomic, strong) NSDictionary<NSString *, NSArray<SGCLDriveItem *> *> *variantsByIdentifier;
 @property(nonatomic, copy) NSArray<NSString *> *albumFolderNames;                // "" = unassigned tracks
 @property(nonatomic, copy) NSDictionary<NSString *, NSNumber *> *albumTrackCounts;
+@property(nonatomic, copy) NSArray<SGCLDriveItem *> *driveAlbumFolders;
+@property(nonatomic, copy) NSDictionary<NSString *, SGCLDriveItem *> *driveAlbumFoldersByName;
 @property(nonatomic, strong) UITableView *table;
 @property(nonatomic, strong) UISearchBar *search;
 @property(nonatomic, strong) UISegmentedControl *modeControl;
@@ -85,6 +87,8 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         _variantsByIdentifier = @{};
         _albumFolderNames = @[];
         _albumTrackCounts = @{};
+        _driveAlbumFolders = @[];
+        _driveAlbumFoldersByName = @{};
         _folderName = @"My Drive";
     }
     return self;
