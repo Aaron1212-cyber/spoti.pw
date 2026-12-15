@@ -132,11 +132,13 @@ import Security
     }
 
     private func encryptMetadata(_ value: String, key: String) throws -> String {
-        let nonceBytes = (0..<12).map { _ in UInt8.random(in:0...255) }
-        let nonce = try AES.GCM.Nonce(data:Data(nonceBytes))
+        let alphabet = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+        let nonceString = String((0..<12).map { _ in alphabet[Int.random(in:0..<alphabet.count)] })
+        let nonceBytes = Data(nonceString.utf8)
+        let nonce = try AES.GCM.Nonce(data:nonceBytes)
         let box = try AES.GCM.seal(Data(value.utf8), using:transformedKey(key), nonce:nonce)
         let combined = box.ciphertext + box.tag
-        return "002" + String(data:Data(nonceBytes), encoding:.utf8)! + combined.base64EncodedString()
+        return "002" + nonceString + combined.base64EncodedString()
     }
 
     public func signIn(_ address: String, password: String, twoFactorCode: String,
@@ -175,7 +177,7 @@ import Security
                                             self.masterKeys = all.isEmpty ? [masterKey] : all
                                             self.email = address
                                             self.setKeychain(token, account:"api_key")
-                                            self.setKeychain(masterKey, account:"master_key")
+                                            self.setKeychain(self.masterKeys.joined(separator:"|"), account:"master_keys")
                                             self.setKeychain(address, account:"email")
                                             DispatchQueue.main.async { completion(nil) }
                                         } catch { DispatchQueue.main.async { completion(error as NSError) } }
@@ -191,13 +193,13 @@ import Security
 
     public func restoreSession() {
         apiKey = keychain("api_key")
-        if let key = keychain("master_key") { masterKeys = [key] }
+        if let keys = keychain("master_keys") { masterKeys = keys.components(separatedBy:"|").filter { !$0.isEmpty } }
         email = keychain("email")
     }
 
     public func signOut() {
         apiKey = nil; masterKeys = []; rootUUID = nil; email = nil
-        setKeychain(nil, account:"api_key"); setKeychain(nil, account:"master_key"); setKeychain(nil, account:"email")
+        setKeychain(nil, account:"api_key"); setKeychain(nil, account:"master_keys"); setKeychain(nil, account:"email")
     }
 
     private func decryptedJSON(_ value: String) throws -> [String:Any] {
@@ -271,7 +273,7 @@ import Security
     }
 
     public func download(_ item: SGCLFilenItem, completion: @escaping (URL?, NSError?) -> Void) {
-        guard signedIn, !item.isFolder, item.chunks > 0, !item.bucket.isEmpty,
+        guard signedIn, item.encryptionVersion == 2, !item.isFolder, item.chunks > 0, !item.bucket.isEmpty,
               !item.region.isEmpty, !item.fileKey.isEmpty else {
             completion(nil,NSError(domain:"SGCLFilen", code:10, userInfo:[NSLocalizedDescriptionKey:"Filen file metadata is incomplete"]))
             return
