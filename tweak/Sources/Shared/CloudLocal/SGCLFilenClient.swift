@@ -56,7 +56,7 @@ import Security
 
     private func request(_ path: String, body: [String: Any]? = nil, authenticated: Bool = true,
                          completion: @escaping (Result<[String: Any], Error>) -> Void) {
-        var req = URLRequest(url: base.appendingPathComponent("v3").appendingPathComponent(path))
+        var req = URLRequest(url: URL(string:"https://gateway.filen.io/v3/\(path)")!)
         req.httpMethod = body == nil ? "GET" : "POST"
         req.setValue("application/json", forHTTPHeaderField:"Content-Type")
         if authenticated, let apiKey { req.setValue("Bearer " + apiKey, forHTTPHeaderField:"Authorization") }
