@@ -25,4 +25,5 @@ extern NSNotificationName const SGCLDownloadDidChangeNotification;   // object =
 - (void)removeDownloadedItem:(SGCLDriveItem *)item completion:(void (^)(NSError *error))completion;
 - (BOOL)isAlbumActive:(NSString *)album;
 - (NSError *)setAlbum:(NSString *)album active:(BOOL)active;
+- (NSError *)setIdentifier:(NSString *)identifier active:(BOOL)active;
 @end
