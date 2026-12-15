@@ -578,6 +578,139 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     }
     return cell;
 }
+- (void)collectAudioItemsInFolder:(NSString *)folderID
+                         visited:(NSMutableSet<NSString *> *)visited
+                      completion:(void (^)(NSArray<SGCLDriveItem *> *items, NSError *error))completion {
+    if (!folderID.length || [visited containsObject:folderID]) {
+        completion(@[], nil);
+        return;
+    }
+    if (visited.count >= 32) {
+        completion(nil, [NSError errorWithDomain:@"SGCLDriveAlbumImport" code:1
+            userInfo:@{NSLocalizedDescriptionKey:@"This album contains too many nested folder levels to scan safely."}]);
+        return;
+    }
+    [visited addObject:folderID];
+    [SGCLDriveClient.shared listFolder:folderID query:nil completion:^(NSArray<SGCLDriveItem *> *items, NSError *error) {
+        if (error) {
+            completion(nil, error);
+            return;
+        }
+        NSMutableArray<SGCLDriveItem *> *audio = [NSMutableArray array];
+        NSMutableArray<SGCLDriveItem *> *folders = [NSMutableArray array];
+        for (SGCLDriveItem *item in items) {
+            if (item.isFolder) [folders addObject:item];
+            else if (item.isAudio && item.identifier.length) [audio addObject:item];
+        }
+        if (!folders.count) {
+            completion(audio, nil);
+            return;
+        }
+        dispatch_group_t group = dispatch_group_create();
+        NSMutableArray<SGCLDriveItem *> *allAudio = [audio mutableCopy];
+        __block NSError *firstError = nil;
+        for (SGCLDriveItem *child in folders) {
+            NSString *childID = child.targetIdentifier.length ? child.targetIdentifier : child.identifier;
+            if (!childID.length || [visited containsObject:childID]) continue;
+            dispatch_group_enter(group);
+            [self collectAudioItemsInFolder:childID visited:visited completion:^(NSArray<SGCLDriveItem *> *nested, NSError *nestedError) {
+                if (nested.count) [allAudio addObjectsFromArray:nested];
+                if (nestedError && !firstError) firstError = nestedError;
+                dispatch_group_leave(group);
+            }];
+        }
+        dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+            completion(firstError ? nil : allAudio, firstError);
+        });
+    }];
+}
+
+- (void)openDownloadedAlbum:(NSString *)album {
+    self.selectedAlbum = album;
+    self.showingAlbums = NO;
+    self.showingDownloads = YES;
+    self.modeControl.selectedSegmentIndex = 1;
+    self.query = nil;
+    self.search.text = @"";
+    self.search.placeholder = @"Search downloaded songs";
+    [self updateNavigationButton];
+    [self loadItems];
+}
+
+- (void)confirmDownloadDriveAlbum:(SGCLDriveItem *)folder {
+    NSString *albumName = folder.name ?: @"";
+    UIAlertController *choice = [UIAlertController alertControllerWithTitle:albumName
+        message:@"Download every audio file in this Google Drive folder, including nested folders, and group the tracks under this album in CloudLocal?"
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [choice addAction:[UIAlertAction actionWithTitle:@"Download Album" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *album = [SGCLAlbums.shared createAlbumNamed:albumName];
+        if (!album.length) {
+            [weakSelf showError:[NSError errorWithDomain:@"SGCLDriveAlbumImport" code:2
+                userInfo:@{NSLocalizedDescriptionKey:@"Could not create a CloudLocal album with this folder name."}]];
+            return;
+        }
+        [weakSelf.spinner startAnimating];
+        weakSelf.navigationItem.titleView = weakSelf.spinner;
+        NSMutableSet<NSString *> *visited = [NSMutableSet set];
+        NSString *folderID = folder.targetIdentifier.length ? folder.targetIdentifier : folder.identifier;
+        [weakSelf collectAudioItemsInFolder:folderID visited:visited completion:^(NSArray<SGCLDriveItem *> *items, NSError *error) {
+            [weakSelf.spinner stopAnimating];
+            weakSelf.navigationItem.titleView = nil;
+            if (error) {
+                [weakSelf showError:error];
+                return;
+            }
+            if (!items.count) {
+                [weakSelf showError:[NSError errorWithDomain:@"SGCLDriveAlbumImport" code:3
+                    userInfo:@{NSLocalizedDescriptionKey:@"No audio files were found in this Drive album folder."}]];
+                return;
+            }
+            NSUInteger queued = 0, alreadyManaged = 0, skippedUnmanaged = 0;
+            NSMutableSet<NSString *> *seen = [NSMutableSet set];
+            for (SGCLDriveItem *track in items) {
+                if (!track.identifier.length || [seen containsObject:track.identifier]) continue;
+                [seen addObject:track.identifier];
+                SGCLDownloadStatus *status = [SGCLDownloadManager.shared statusForItem:track];
+                if ([SGCLDownloadManager.shared canRemoveDownloadedItem:track]) {
+                    [SGCLAlbums.shared assignIdentifier:track.identifier toAlbum:album];
+                    alreadyManaged++;
+                } else if (status.state == SGCLDownloadDone) {
+                    // A same-named or otherwise unmanaged Local Files item must never be overwritten.
+                    skippedUnmanaged++;
+                } else {
+                    [SGCLAlbums.shared setPendingAlbum:album forItem:track];
+                    [SGCLDownloadManager.shared download:track];
+                    queued++;
+                }
+            }
+            [weakSelf showAlbumFolders:[SGCLDownloadManager.shared downloadedItems]
+                          driveFolders:weakSelf.driveAlbumFolders ?: @[]];
+            NSString *message = [NSString stringWithFormat:
+                @"%lu track(s) queued for download.\n%lu already downloaded tracks were added to this album.\n%lu existing unmanaged Local Files item(s) were left untouched.",
+                (unsigned long)queued, (unsigned long)alreadyManaged, (unsigned long)skippedUnmanaged];
+            UIAlertController *result = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"“%@” added to Albums", album]
+                message:message preferredStyle:UIAlertControllerStyleAlert];
+            [result addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [weakSelf presentViewController:result animated:YES completion:nil];
+        }];
+    }]];
+    if ([self.albumTrackCounts[albumName] unsignedIntegerValue] > 0) {
+        [choice addAction:[UIAlertAction actionWithTitle:@"View Downloaded Songs" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [weakSelf openDownloadedAlbum:albumName];
+        }]];
+    }
+    [choice addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    UIPopoverPresentationController *popover = choice.popoverPresentationController;
+    if (popover) {
+        NSIndexPath *indexPath = [NSIndexPath indexPathForRow:[self.albumFolderNames indexOfObject:albumName] inSection:0];
+        UITableViewCell *cell = [self.table cellForRowAtIndexPath:indexPath];
+        popover.sourceView = cell ?: self.view;
+        popover.sourceRect = cell ? cell.bounds : self.view.bounds;
+    }
+    [self presentViewController:choice animated:YES completion:nil];
+}
+
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (self.showingAlbums) {
