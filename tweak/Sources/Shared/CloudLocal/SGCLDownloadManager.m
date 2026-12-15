@@ -90,7 +90,6 @@ static NSString *SGCLSafeName(NSString *name) {
 
     NSURL *activeRoot = SGCLDownloadManager.destinationDirectory;
     NSURL *inactiveRoot = [SGCLDownloadManager inactiveDirectory];
-    NSURL *sourceRoot = active ? inactiveRoot : activeRoot;
     NSURL *destinationRoot = active ? activeRoot : inactiveRoot;
     NSMutableDictionary *managed = [self managedDownloads];
     NSMutableArray<NSDictionary *> *moves = [NSMutableArray array];
