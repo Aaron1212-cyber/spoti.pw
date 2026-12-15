@@ -1,0 +1,62 @@
+name: CloudLocal Filen compile check
+
+on:
+  push:
+    branches:
+      - feature/cloudlocal-filen-storage
+  pull_request:
+    branches:
+      - feature/cloudlocal-redesigned-library
+
+permissions:
+  contents: read
+
+env:
+  THEOS: ${{ github.workspace }}/theos
+
+jobs:
+  compile:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v5
+
+      - name: Checkout Theos
+        uses: actions/checkout@v5
+        with:
+          repository: theos/theos
+          path: theos
+          submodules: recursive
+
+      - name: Select latest stable Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          brew install make dpkg ldid cmake
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+
+      - name: Verify toolchain
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          gmake --version | head -1
+          swift --version
+
+      - name: Compile and package tweak
+        run: |
+          set -euo pipefail
+          gmake -C tweak package FINALPACKAGE=1
+
+      - name: Upload Theos package
+        uses: actions/upload-artifact@v5
+        with:
+          name: cloudlocal-filen-theos-package
+          path: tweak/packages/*.deb
+          if-no-files-found: error
+          retention-days: 7
