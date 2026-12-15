@@ -12,5 +12,6 @@ extern NSNotificationName const SGCLAlbumsDidChangeNotification;
 - (NSString *)albumForIdentifier:(NSString *)identifier;
 - (void)assignIdentifier:(NSString *)identifier toAlbum:(NSString *)album;
 - (void)setPendingAlbum:(NSString *)album forItem:(SGCLDriveItem *)item;
+- (NSString *)pendingAlbumForIdentifier:(NSString *)identifier;
 - (void)pruneKeepingIdentifiers:(NSSet<NSString *> *)identifiers;
 @end
