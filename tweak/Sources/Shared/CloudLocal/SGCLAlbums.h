@@ -1,4 +1,4 @@
-// CloudLocal albums group downloads in the browser without moving files from Spotify's Documents root.
+// CloudLocal albums group downloads and control whether managed tracks live in Spotify Documents or private storage.
 #import <Foundation/Foundation.h>
 #import "SGCLDriveClient.h"
 
