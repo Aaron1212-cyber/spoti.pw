@@ -100,6 +100,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     self.title = self.folderName ?: @"Google Drive";
+    [SGCLFilenClient.shared restoreSession];
     [self updateNavigationButton];
     self.search = [[UISearchBar alloc] initWithFrame:CGRectZero];
     self.search.placeholder = @"Search Drive files and folders";
