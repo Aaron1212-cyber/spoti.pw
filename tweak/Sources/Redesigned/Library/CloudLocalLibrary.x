@@ -671,6 +671,8 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     if (current.length && tracked) {
         [sheet addAction:[UIAlertAction actionWithTitle:@"Remove from Album" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { apply(nil); }]];
         [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"Delete Album “%@”", current] style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            NSError *restoreError = [SGCLDownloadManager.shared setAlbum:current active:YES];
+            if (restoreError) { [weakSelf showError:restoreError]; return; }
             [SGCLAlbums.shared deleteAlbumNamed:current];
         }]];
     }
