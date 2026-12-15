@@ -354,6 +354,49 @@ static NSString *SGCLSafeName(NSString *name) {
                 [self setState:SGCLDownloadFailed progress:0 message:directoryError.localizedDescription ?: @"Could not create CloudLocal storage directory." item:item];
                 return;
             }
+            BOOL isFilenFLAC = [item.name.pathExtension.lowercaseString isEqualToString:@"flac"] || [item.mimeType.lowercaseString containsString:@"flac"];
+            if (isFilenFLAC) {
+                NSString *baseName = [SGCLSafeName(item.name) stringByDeletingPathExtension];
+                NSURL *destination = [destDir URLByAppendingPathComponent:[baseName stringByAppendingPathExtension:@"mp3"]];
+                if ([NSFileManager.defaultManager fileExistsAtPath:destination.path]) {
+                    [NSFileManager.defaultManager removeItemAtURL:location error:nil];
+                    [self setState:SGCLDownloadFailed progress:0 message:@"An MP3 with this name already exists. Nothing was overwritten." item:item];
+                    return;
+                }
+                NSURL *cache = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
+                NSURL *conversionDir = [cache URLByAppendingPathComponent:@"CloudLocalConversion" isDirectory:YES];
+                NSError *stageError = nil;
+                [NSFileManager.defaultManager createDirectoryAtURL:conversionDir withIntermediateDirectories:YES attributes:nil error:&stageError];
+                NSURL *source = [conversionDir URLByAppendingPathComponent:[[NSUUID UUID].UUIDString stringByAppendingPathExtension:@"flac"]];
+                if (!stageError) [NSFileManager.defaultManager moveItemAtURL:location toURL:source error:&stageError];
+                if (stageError) {
+                    [NSFileManager.defaultManager removeItemAtURL:location error:nil];
+                    [self setState:SGCLDownloadFailed progress:0 message:stageError.localizedDescription item:item];
+                    return;
+                }
+                [self setState:SGCLDownloadRunning progress:-1 message:@"Converting Filen FLAC to MP3…" item:item];
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                    NSError *conversionError = nil;
+                    BOOL converted = SGCLConvertFLACToMP3(source, destination, &conversionError);
+                    [NSFileManager.defaultManager removeItemAtURL:source error:nil];
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (!converted) {
+                            [self setState:SGCLDownloadFailed progress:0 message:conversionError.localizedDescription ?: @"FLAC to MP3 conversion failed." item:item];
+                            return;
+                        }
+                        NSMutableDictionary *managed = [self managedDownloads];
+                        managed[item.identifier] = @{
+                            @"filename":destination.lastPathComponent,
+                            @"name":destination.lastPathComponent,
+                            @"mimeType":@"audio/mpeg",
+                            @"downloadedAt":@(NSDate.date.timeIntervalSince1970)
+                        };
+                        [NSUserDefaults.standardUserDefaults setObject:managed forKey:kSGCLManagedDownloadsKey];
+                        [self setState:SGCLDownloadDone progress:1 message:@"Converted to MP3 and saved to Local Files." item:item];
+                    });
+                });
+                return;
+            }
             NSString *filename = SGCLSafeName(item.name);
             NSURL *destination = [destDir URLByAppendingPathComponent:filename];
             if ([NSFileManager.defaultManager fileExistsAtPath:destination.path]) {
