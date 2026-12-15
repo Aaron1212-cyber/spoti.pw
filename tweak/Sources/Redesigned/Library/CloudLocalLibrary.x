@@ -502,11 +502,19 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     if (self.showingAlbums) {
         NSString *album = self.albumFolderNames[indexPath.row];
         NSUInteger count = [self.albumTrackCounts[album] unsignedIntegerValue];
+        SGCLDriveItem *driveFolder = self.driveAlbumFoldersByName[album.lowercaseString];
         cell.representedIdentifier = album;
         cell.nameLabel.text = album.length ? album : @"No Album";
         BOOL active = [SGCLDownloadManager.shared isAlbumActive:album];
-        cell.detailLabel.text = [NSString stringWithFormat:@"%lu %@ · %@", (unsigned long)count, count == 1 ? @"song" : @"songs", active ? @"Active in Spotify" : @"Inactive"];
-        cell.coverView.image = [UIImage systemImageNamed:@"folder.fill"];
+        if (driveFolder) {
+            cell.detailLabel.text = count
+                ? [NSString stringWithFormat:@"%lu downloaded %@ · Google Drive", (unsigned long)count, count == 1 ? @"song" : @"songs"]
+                : @"Google Drive album · tap to download";
+            cell.coverView.image = [UIImage systemImageNamed:@"folder.fill"];
+        } else {
+            cell.detailLabel.text = [NSString stringWithFormat:@"%lu %@ · %@", (unsigned long)count, count == 1 ? @"song" : @"songs", active ? @"Active in Spotify" : @"Inactive"];
+            cell.coverView.image = [UIImage systemImageNamed:@"rectangle.stack.fill"];
+        }
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
     }
@@ -727,8 +735,13 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 
 
 - (void)downloadChanged:(NSNotification *)note {
-    if (self.showingDownloads || self.showingAlbums) [self loadItems];
-    else [self.table reloadData];
+    if (self.showingAlbums) {
+        [self showAlbumFolders:[SGCLDownloadManager.shared downloadedItems] driveFolders:self.driveAlbumFolders ?: @[]];
+    } else if (self.showingDownloads) {
+        [self loadItems];
+    } else {
+        [self.table reloadData];
+    }
 }
 
 - (void)applySearchText:(NSString *)text {
