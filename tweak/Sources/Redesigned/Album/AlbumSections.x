@@ -114,8 +114,13 @@ static void logOnce(NSString *what) {
 // The cell's own passes size the content to the cell again.
 - (void)layoutSubviews {
     %orig;
+    UICollectionViewCell *cell = (UICollectionViewCell *)self;
+    // Spotify reuses Element_List cells inside footer carousels as well as at the page level.
+    // AlbumField's page-cell pass deliberately leaves nested carousel cells alone; clear their
+    // full-width base-surface paint here too, while preserving smaller elevated cards and artwork.
+    if (SGRAlbumPageOf(cell)) SGRClearCellPaint(cell);
     NSArray<NSNumber *> *settled = objc_getAssociatedObject(self, &kSettledKey);
-    if (settled) settle((UICollectionViewCell *)self, settled[0].doubleValue, settled[1].doubleValue);
+    if (settled) settle(cell, settled[0].doubleValue, settled[1].doubleValue);
 }
 
 - (void)prepareForReuse {
