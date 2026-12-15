@@ -296,7 +296,7 @@ import Security
     }
 
     public func download(_ item: SGCLFilenItem, completion: @escaping (URL?, NSError?) -> Void) {
-        guard signedIn, item.encryptionVersion == 2, !item.isFolder, item.chunks > 0, !item.bucket.isEmpty,
+        guard signedIn, (item.encryptionVersion == 2 || item.encryptionVersion == 3), !item.isFolder, item.chunks > 0, !item.bucket.isEmpty,
               !item.region.isEmpty, !item.fileKey.isEmpty else {
             completion(nil,NSError(domain:"SGCLFilen", code:10, userInfo:[NSLocalizedDescriptionKey:"Filen file metadata is incomplete"]))
             return
