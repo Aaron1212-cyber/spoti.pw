@@ -81,6 +81,40 @@ static NSString *SGCLSafeName(NSString *name) {
     return ![inactive containsObject:album];
 }
 
+- (NSError *)setIdentifier:(NSString *)identifier active:(BOOL)active {
+    if (!identifier.length) return [NSError errorWithDomain:@"SGCLDownloadError" code:14
+        userInfo:@{NSLocalizedDescriptionKey:@"No downloaded track was selected."}];
+    NSDictionary *entry = [self managedDownloads][identifier];
+    if (!entry) return [NSError errorWithDomain:@"SGCLDownloadError" code:15
+        userInfo:@{NSLocalizedDescriptionKey:@"This track is not managed by CloudLocal."}];
+    NSURL *activeURL = [self managedURLForEntry:entry inactive:NO];
+    NSURL *inactiveURL = [self managedURLForEntry:entry inactive:YES];
+    if (!activeURL || !inactiveURL) return [NSError errorWithDomain:@"SGCLDownloadError" code:16
+        userInfo:@{NSLocalizedDescriptionKey:@"The managed track path is invalid."}];
+
+    BOOL activeExists = [NSFileManager.defaultManager fileExistsAtPath:activeURL.path];
+    BOOL inactiveExists = [NSFileManager.defaultManager fileExistsAtPath:inactiveURL.path];
+    if (activeExists && inactiveExists) return [NSError errorWithDomain:@"SGCLDownloadError" code:12
+        userInfo:@{NSLocalizedDescriptionKey:@"Both active and inactive copies exist for this track. Nothing was moved."}];
+    NSURL *source = active ? inactiveURL : activeURL;
+    NSURL *destination = active ? activeURL : inactiveURL;
+    BOOL sourceExists = active ? inactiveExists : activeExists;
+    BOOL destinationExists = active ? activeExists : inactiveExists;
+    if (!sourceExists && destinationExists) return nil;
+    if (!sourceExists) return nil;
+
+    NSError *directoryError = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtURL:destination.URLByDeletingLastPathComponent
+        withIntermediateDirectories:YES attributes:nil error:&directoryError]) {
+        return directoryError ?: [NSError errorWithDomain:@"SGCLDownloadError" code:13
+            userInfo:@{NSLocalizedDescriptionKey:@"Could not prepare the track storage directory."}];
+    }
+    NSError *moveError = nil;
+    if (![NSFileManager.defaultManager moveItemAtURL:source toURL:destination error:&moveError]) return moveError;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGCLDownloadDidChangeNotification object:identifier];
+    return nil;
+}
+
 - (NSError *)setAlbum:(NSString *)album active:(BOOL)active {
     if (!album.length) return [NSError errorWithDomain:@"SGCLDownloadError" code:10 userInfo:@{NSLocalizedDescriptionKey:@"No album was selected."}];
 
