@@ -52,15 +52,31 @@ jobs:
           gmake --version | head -1
           swift --version
 
+      # The real flag table is generated from the user's Spotify IPA by scripts/pipeline.sh.
+      # This standalone compile check intentionally has no IPA, so provide an empty compile-only
+      # table when the generated file is absent. The actual IPA build still extracts the full table.
+      - name: Prepare compile-only flag table
+        run: |
+          set -euo pipefail
+          FLAGS="tweak/Sources/Shared/Flags/SGFlagList.m"
+          if [[ ! -f "$FLAGS" ]]; then
+            cat > "$FLAGS" <<'EOF'
+          // Compile-check placeholder only. The real IPA pipeline generates the Spotify flag table.
+          #import "Flags.h"
+          const SGFlagDef SGFlagTable[] = {{0, SGFlagUnknown, 0, 0, 0}};
+          const NSUInteger SGFlagCount = 0;
+          EOF
+          fi
+
       - name: Compile and package tweak
         run: |
           set -euo pipefail
           gmake -C tweak package FINALPACKAGE=1
 
-      - name: Upload Theos package
+      - name: Upload compile-check package
         uses: actions/upload-artifact@v5
         with:
-          name: cloudlocal-filen-theos-package
+          name: cloudlocal-filen-compile-check-only
           path: tweak/packages/*.deb
           if-no-files-found: error
           retention-days: 7
