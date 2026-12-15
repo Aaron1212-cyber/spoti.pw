@@ -110,21 +110,42 @@ import Security
     }
 
     private func decryptMetadata(_ value: String, keys: [String]? = nil) throws -> String {
-        guard value.hasPrefix("002"), value.count > 15 else {
-            throw NSError(domain:"SGCLFilen", code:3, userInfo:[NSLocalizedDescriptionKey:"Unsupported Filen metadata encryption version"])
+        guard value.count > 15 else {
+            throw NSError(domain:"SGCLFilen", code:3, userInfo:[NSLocalizedDescriptionKey:"Invalid Filen metadata"])
         }
+        let version = String(value.prefix(3))
         let candidates = keys ?? masterKeys
-        let ivText = String(value.dropFirst(3).prefix(12))
-        let payloadText = String(value.dropFirst(15))
-        guard let iv = ivText.data(using:.utf8), let payload = Data(base64Encoded:payloadText), payload.count >= 16 else {
+        let ivText = String(value.dropFirst(3).prefix(version == "003" ? 24 : 12))
+        let payloadText = String(value.dropFirst(version == "003" ? 27 : 15))
+        guard let payload = Data(base64Encoded:payloadText), payload.count >= 16 else {
             throw NSError(domain:"SGCLFilen", code:4, userInfo:[NSLocalizedDescriptionKey:"Invalid encrypted Filen metadata"])
+        }
+        let iv: Data
+        if version == "003" {
+            var bytes:[UInt8] = []
+            var index = ivText.startIndex
+            while index < ivText.endIndex {
+                let next = ivText.index(index, offsetBy:2)
+                guard let byte = UInt8(ivText[index..<next], radix:16) else { throw NSError(domain:"SGCLFilen", code:4, userInfo:[NSLocalizedDescriptionKey:"Invalid Filen metadata nonce"]) }
+                bytes.append(byte); index = next
+            }
+            iv = Data(bytes)
+        } else if version == "002" {
+            iv = Data(ivText.utf8)
+        } else {
+            throw NSError(domain:"SGCLFilen", code:3, userInfo:[NSLocalizedDescriptionKey:"Unsupported Filen metadata encryption version \(version)"])
         }
         let ciphertext = payload.dropLast(16), tag = payload.suffix(16)
         for key in candidates.reversed() {
             do {
+                let keyData = version == "003" ? Data(stride(from:0, to:key.count, by:2).compactMap { i in
+                    let a = key.index(key.startIndex, offsetBy:i)
+                    let b = key.index(a, offsetBy:2)
+                    return UInt8(key[a..<b], radix:16)
+                }) : try pbkdf2(key, salt:key, iterations:1, length:32)
                 let box = try AES.GCM.SealedBox(nonce:AES.GCM.Nonce(data:iv),
                     ciphertext:Data(ciphertext), tag:Data(tag))
-                let clear = try AES.GCM.open(box, using:transformedKey(key))
+                let clear = try AES.GCM.open(box, using:SymmetricKey(data:keyData))
                 if let text = String(data:clear, encoding:.utf8) { return text }
             } catch { continue }
         }
@@ -147,7 +168,7 @@ import Security
             switch result {
             case .failure(let error): DispatchQueue.main.async { completion(error as NSError) }
             case .success(let info):
-                guard let salt = info["salt"] as? String else {
+                guard (info["authVersion"] as? NSNumber)?.intValue == 2, let salt = info["salt"] as? String else {
                     DispatchQueue.main.async { completion(NSError(domain:"SGCLFilen", code:6, userInfo:[NSLocalizedDescriptionKey:"Filen did not return the account salt"])) }; return
                 }
                 do {
@@ -166,12 +187,12 @@ import Security
                                 let encryptedMaster = try self.encryptMetadata(masterKey, key:masterKey)
                                 self.apiKey = token
                                 self.masterKeys = [masterKey]
-                                self.request("user/masterKeys", body:["metadata":encryptedMaster]) { keysResult in
+                                self.request("user/masterKeys", body:["masterKeys":encryptedMaster]) { keysResult in
                                     switch keysResult {
                                     case .failure(let error): DispatchQueue.main.async { completion(error as NSError) }
                                     case .success(let keysData):
                                         do {
-                                            let encoded = (keysData["masterKeys"] as? String) ?? encryptedKeys
+                                            let encoded = (keysData["keys"] as? String) ?? encryptedKeys
                                             let plain = try self.decryptMetadata(encoded, keys:[masterKey])
                                             let all = plain.components(separatedBy:"|").filter { !$0.isEmpty }
                                             self.masterKeys = all.isEmpty ? [masterKey] : all
@@ -240,7 +261,9 @@ import Security
                     for raw in (data["folders"] as? [[String:Any]] ?? []) {
                         guard let folderID = raw["uuid"] as? String,
                               let encryptedName = raw["name"] as? String else { continue }
-                        let folderName = (try? self.decryptMetadata(encryptedName)) ?? encryptedName
+                        let folderText = (try? self.decryptMetadata(encryptedName)) ?? encryptedName
+                        let folderObject = (folderText.data(using:.utf8).flatMap { try? JSONSerialization.jsonObject(with:$0) }) as? [String:Any]
+                        let folderName = (folderObject?["name"] as? String) ?? folderText
                         let item = SGCLFilenItem()
                         item.identifier = folderID; item.name = folderName
                         item.mimeType = "application/vnd.filen.folder"; item.filenFolder = true
@@ -303,9 +326,26 @@ import Security
                         userInfo:[NSLocalizedDescriptionKey:"Filen chunk download failed"])); return
                 }
                 do {
-                    let nonce = try AES.GCM.Nonce(data:data.prefix(12))
+                    let keyData: Data
+                    let nonceData: Data
+                    if item.encryptionVersion == 2 {
+                        keyData = Data(item.fileKey.utf8)
+                        nonceData = Data(data.prefix(12))
+                    } else if item.encryptionVersion == 3, item.fileKey.count == 64 {
+                        var bytes:[UInt8] = []
+                        var index = item.fileKey.startIndex
+                        while index < item.fileKey.endIndex {
+                            let next = item.fileKey.index(index, offsetBy:2)
+                            guard let byte = UInt8(item.fileKey[index..<next], radix:16) else { throw NSError(domain:"SGCLFilen", code:14, userInfo:[NSLocalizedDescriptionKey:"Invalid file key"]) }
+                            bytes.append(byte); index = next
+                        }
+                        keyData = Data(bytes); nonceData = Data(data.prefix(12))
+                    } else {
+                        throw NSError(domain:"SGCLFilen", code:15, userInfo:[NSLocalizedDescriptionKey:"This Filen file uses an unsupported encryption version"])
+                    }
+                    let nonce = try AES.GCM.Nonce(data:nonceData)
                     let sealed = try AES.GCM.SealedBox(nonce:nonce, ciphertext:data.dropFirst(12).dropLast(16), tag:data.suffix(16))
-                    let clear = try AES.GCM.open(sealed, using:SymmetricKey(data:Data(item.fileKey.utf8)))
+                    let clear = try AES.GCM.open(sealed, using:SymmetricKey(data:keyData))
                     try handle.write(contentsOf:clear)
                     fetch(index+1)
                 } catch {
