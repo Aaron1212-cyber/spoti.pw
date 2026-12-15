@@ -118,6 +118,11 @@ static NSString *SGCLCleanAlbumName(NSString *name) {
     }
 }
 
+- (NSString *)pendingAlbumForIdentifier:(NSString *)identifier {
+    if (!identifier.length) return nil;
+    return self.pendingAlbums[identifier];
+}
+
 - (void)pruneKeepingIdentifiers:(NSSet<NSString *> *)identifiers {
     NSMutableDictionary *map = [[self assignments] mutableCopy];
     BOOL changed = NO;
@@ -140,6 +145,11 @@ static NSString *SGCLCleanAlbumName(NSString *name) {
         [self.pendingItems removeObjectForKey:identifier];
         [self.pendingAlbums removeObjectForKey:identifier];
         [self assignIdentifier:identifier toAlbum:album];
+        // Reconcile the file's physical location with the album's current state. This also covers
+        // an activation toggle while the download or FLAC conversion was still in flight.
+        NSError *locationError = [SGCLDownloadManager.shared setAlbum:album
+            active:[SGCLDownloadManager.shared isAlbumActive:album]];
+        if (locationError) NSLog(@"[CloudLocal] Could not place completed track in its album state: %@", locationError);
     } else if (status.state == SGCLDownloadFailed) {
         [self.pendingItems removeObjectForKey:identifier];
         [self.pendingAlbums removeObjectForKey:identifier];
