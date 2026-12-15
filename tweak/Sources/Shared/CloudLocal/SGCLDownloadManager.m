@@ -207,7 +207,10 @@ static NSString *SGCLSafeName(NSString *name) {
 }
 
 - (NSURL *)downloadDirectoryForItem:(SGCLDriveItem *)item {
+    // A track may already belong to an album (for example, after its local copy was removed).
+    // Pending assignment takes precedence while a new download is being added to an album.
     NSString *album = [SGCLAlbums.shared pendingAlbumForIdentifier:item.identifier];
+    if (!album.length) album = [SGCLAlbums.shared albumForIdentifier:item.identifier];
     return album.length && ![self isAlbumActive:album]
         ? [SGCLDownloadManager inactiveDirectory]
         : [SGCLDownloadManager destinationDirectory];
@@ -296,15 +299,22 @@ static NSString *SGCLSafeName(NSString *name) {
     s = [SGCLDownloadStatus new];
     NSDictionary *managedEntry = self.managedDownloads[item.identifier];
     NSString *managedFilename = managedEntry[@"filename"];
-    BOOL exists = managedFilename.length &&
-        ([NSFileManager.defaultManager fileExistsAtPath:[[SGCLDownloadManager.destinationDirectory URLByAppendingPathComponent:managedFilename] path]] ||
-         [NSFileManager.defaultManager fileExistsAtPath:[[SGCLDownloadManager.inactiveDirectory URLByAppendingPathComponent:managedFilename] path]]);
+    BOOL inactiveOnly = NO;
+    BOOL exists = NO;
+    if (managedFilename.length) {
+        NSURL *activeURL = [self managedURLForEntry:managedEntry inactive:NO];
+        NSURL *inactiveURL = [self managedURLForEntry:managedEntry inactive:YES];
+        BOOL activeExists = activeURL && [NSFileManager.defaultManager fileExistsAtPath:activeURL.path];
+        BOOL inactiveExists = inactiveURL && [NSFileManager.defaultManager fileExistsAtPath:inactiveURL.path];
+        exists = activeExists || inactiveExists;
+        inactiveOnly = inactiveExists && !activeExists;
+    }
     if (!exists) {
         exists = [NSFileManager.defaultManager fileExistsAtPath:
             [[SGCLDownloadManager.destinationDirectory URLByAppendingPathComponent:SGCLSafeName(item.name)] path]];
     }
     s.state = exists ? SGCLDownloadDone : SGCLDownloadIdle;
-    s.message = exists ? @"Available in Spotify Local Files" : nil;
+    s.message = !exists ? nil : (inactiveOnly ? @"Downloaded in CloudLocal · inactive album" : @"Available in Spotify Local Files");
     return s;
 }
 
