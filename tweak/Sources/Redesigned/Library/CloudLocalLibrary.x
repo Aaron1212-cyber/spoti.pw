@@ -205,7 +205,27 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         for (SGCLDriveItem *downloaded in results) if (downloaded.identifier.length) [downloadedIDs addObject:downloaded.identifier];
         [SGCLAlbums.shared pruneKeepingIdentifiers:downloadedIDs];
         if (self.showingAlbums) {
-            [self showAlbumFolders:results];
+            if (!SGCLDriveClient.shared.signedIn) {
+                self.driveAlbumFolders = @[];
+                [self showAlbumFolders:results driveFolders:@[]];
+                return;
+            }
+            [self.spinner startAnimating];
+            self.navigationItem.titleView = self.spinner;
+            [SGCLDriveClient.shared listFolder:nil query:nil completion:^(NSArray<SGCLDriveItem *> *items, NSError *error) {
+                if (generation != self.requestGeneration) return;
+                [self.spinner stopAnimating];
+                self.navigationItem.titleView = nil;
+                if (error) {
+                    [self showAlbumFolders:results driveFolders:@[]];
+                    [self showError:error];
+                    return;
+                }
+                NSMutableArray<SGCLDriveItem *> *folders = [NSMutableArray array];
+                for (SGCLDriveItem *item in items) if (item.isFolder) [folders addObject:item];
+                self.driveAlbumFolders = folders;
+                [self showAlbumFolders:results driveFolders:folders];
+            }];
             return;
         }
         if (self.query.length) {
@@ -252,7 +272,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     }];
 }
 
-- (void)showAlbumFolders:(NSArray<SGCLDriveItem *> *)downloads {
+- (void)showAlbumFolders:(NSArray<SGCLDriveItem *> *)downloads driveFolders:(NSArray<SGCLDriveItem *> *)driveFolders {
     NSMutableDictionary<NSString *, NSNumber *> *counts = [NSMutableDictionary dictionary];
     for (SGCLDriveItem *item in downloads) {
         NSString *album = [SGCLAlbums.shared albumForIdentifier:item.identifier] ?: @"";
