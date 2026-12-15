@@ -301,6 +301,7 @@ import Security
             completion(nil,NSError(domain:"SGCLFilen", code:10, userInfo:[NSLocalizedDescriptionKey:"Filen file metadata is incomplete"]))
             return
         }
+        let finish: (URL?, NSError?) -> Void = { url, error in DispatchQueue.main.async { completion(url,error) } }
         let destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         FileManager.default.createFile(atPath:destination.path, contents:nil)
         guard let handle = try? FileHandle(forWritingTo:destination) else {
@@ -311,18 +312,18 @@ import Security
         func fetch(_ index: Int) {
             if index >= item.chunks {
                 try? handle.close()
-                completion(destination,nil); return
+                finish(destination,nil); return
             }
             let host = hosts[index % hosts.count]
             let url = URL(string:"https://\(host)/\(item.region)/\(item.bucket)/\(item.identifier)/\(index)")!
             var req = URLRequest(url:url)
             req.setValue("Bearer " + (self.apiKey ?? ""), forHTTPHeaderField:"Authorization")
             URLSession.shared.dataTask(with:req) { data, response, error in
-                if let error { try? handle.close(); try? FileManager.default.removeItem(at:destination); completion(nil,error as NSError); return }
+                if let error { try? handle.close(); try? FileManager.default.removeItem(at:destination); finish(nil,error as NSError); return }
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                       let data, data.count >= 28 else {
                     try? handle.close(); try? FileManager.default.removeItem(at:destination)
-                    completion(nil,NSError(domain:"SGCLFilen", code:(response as? HTTPURLResponse)?.statusCode ?? 12,
+                    finish(nil,NSError(domain:"SGCLFilen", code:(response as? HTTPURLResponse)?.statusCode ?? 12,
                         userInfo:[NSLocalizedDescriptionKey:"Filen chunk download failed"])); return
                 }
                 do {
