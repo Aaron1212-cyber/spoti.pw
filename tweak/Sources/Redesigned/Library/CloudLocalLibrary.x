@@ -581,12 +581,13 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 }
 - (void)collectAudioItemsInFolder:(NSString *)folderID
                          visited:(NSMutableSet<NSString *> *)visited
+                           depth:(NSUInteger)depth
                       completion:(void (^)(NSArray<SGCLDriveItem *> *items, NSError *error))completion {
     if (!folderID.length || [visited containsObject:folderID]) {
         completion(@[], nil);
         return;
     }
-    if (visited.count >= 32) {
+    if (depth >= 32) {
         completion(nil, [NSError errorWithDomain:@"SGCLDriveAlbumImport" code:1
             userInfo:@{NSLocalizedDescriptionKey:@"This album contains too many nested folder levels to scan safely."}]);
         return;
@@ -614,7 +615,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
             NSString *childID = child.targetIdentifier.length ? child.targetIdentifier : child.identifier;
             if (!childID.length || [visited containsObject:childID]) continue;
             dispatch_group_enter(group);
-            [self collectAudioItemsInFolder:childID visited:visited completion:^(NSArray<SGCLDriveItem *> *nested, NSError *nestedError) {
+            [self collectAudioItemsInFolder:childID visited:visited depth:depth + 1 completion:^(NSArray<SGCLDriveItem *> *nested, NSError *nestedError) {
                 if (nested.count) [allAudio addObjectsFromArray:nested];
                 if (nestedError && !firstError) firstError = nestedError;
                 dispatch_group_leave(group);
@@ -655,7 +656,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         weakSelf.navigationItem.titleView = weakSelf.spinner;
         NSMutableSet<NSString *> *visited = [NSMutableSet set];
         NSString *folderID = folder.targetIdentifier.length ? folder.targetIdentifier : folder.identifier;
-        [weakSelf collectAudioItemsInFolder:folderID visited:visited completion:^(NSArray<SGCLDriveItem *> *items, NSError *error) {
+        [weakSelf collectAudioItemsInFolder:folderID visited:visited depth:0 completion:^(NSArray<SGCLDriveItem *> *items, NSError *error) {
             [weakSelf.spinner stopAnimating];
             weakSelf.navigationItem.titleView = nil;
             if (error) {
