@@ -179,8 +179,7 @@ import Security
                         switch login {
                         case .failure(let error): DispatchQueue.main.async { completion(error as NSError) }
                         case .success(let data):
-                            guard let token = data["apiKey"] as? String,
-                                  let encryptedKeys = data["masterKeys"] as? String else {
+                            guard let token = data["apiKey"] as? String else {
                                 DispatchQueue.main.async { completion(NSError(domain:"SGCLFilen", code:7, userInfo:[NSLocalizedDescriptionKey:"Filen login response was incomplete"])) }; return
                             }
                             do {
@@ -192,10 +191,13 @@ import Security
                                     case .failure(let error): DispatchQueue.main.async { completion(error as NSError) }
                                     case .success(let keysData):
                                         do {
-                                            let encoded = (keysData["keys"] as? String) ?? encryptedKeys
-                                            let plain = try self.decryptMetadata(encoded, keys:[masterKey])
-                                            let all = plain.components(separatedBy:"|").filter { !$0.isEmpty }
-                                            self.masterKeys = all.isEmpty ? [masterKey] : all
+                                            if let encoded = (keysData["keys"] as? String) ?? (data["masterKeys"] as? String) {
+                                                let plain = try self.decryptMetadata(encoded, keys:[masterKey])
+                                                let all = plain.components(separatedBy:"|").filter { !$0.isEmpty }
+                                                self.masterKeys = all.isEmpty ? [masterKey] : all
+                                            } else {
+                                                self.masterKeys = [masterKey]
+                                            }
                                             self.email = address
                                             self.setKeychain(token, account:"api_key")
                                             self.setKeychain(self.masterKeys.joined(separator:"|"), account:"master_keys")
