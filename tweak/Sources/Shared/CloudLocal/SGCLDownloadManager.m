@@ -2,6 +2,7 @@
 #import "SGCLConfig.h"
 #import "SGCLAlbums.h"
 #import "SGCLAudioConverter.h"
+#import "spotifyglass-Swift.h"
 #import <math.h>
 #import <UIKit/UIKit.h>
 
@@ -340,6 +341,44 @@ static NSString *SGCLSafeName(NSString *name) {
 - (void)startAttempt:(SGCLDriveItem *)item {
     self.attempts[item.identifier] = @(self.attempts[item.identifier].intValue + 1);
     [self setState:SGCLDownloadRunning progress:0 message:nil item:item];
+    if ([item isKindOfClass:SGCLFilenItem.class]) {
+        [[SGCLFilenClient shared] download:(SGCLFilenItem *)item completion:^(NSURL *location, NSError *error) {
+            if (error || !location) {
+                [self failOrRetry:item message:error.localizedDescription ?: @"Filen download failed." retryable:(error.code == 408 || error.code == 429 || error.code >= 500)];
+                return;
+            }
+            NSURL *destDir = [self downloadDirectoryForItem:item];
+            NSError *directoryError = nil;
+            if (![NSFileManager.defaultManager createDirectoryAtURL:destDir withIntermediateDirectories:YES attributes:nil error:&directoryError]) {
+                [NSFileManager.defaultManager removeItemAtURL:location error:nil];
+                [self setState:SGCLDownloadFailed progress:0 message:directoryError.localizedDescription ?: @"Could not create CloudLocal storage directory." item:item];
+                return;
+            }
+            NSString *filename = SGCLSafeName(item.name);
+            NSURL *destination = [destDir URLByAppendingPathComponent:filename];
+            if ([NSFileManager.defaultManager fileExistsAtPath:destination.path]) {
+                [NSFileManager.defaultManager removeItemAtURL:location error:nil];
+                [self setState:SGCLDownloadFailed progress:0 message:@"A file with this name already exists. Nothing was overwritten." item:item];
+                return;
+            }
+            NSError *moveError = nil;
+            if (![NSFileManager.defaultManager moveItemAtURL:location toURL:destination error:&moveError]) {
+                [NSFileManager.defaultManager removeItemAtURL:location error:nil];
+                [self setState:SGCLDownloadFailed progress:0 message:moveError.localizedDescription ?: @"Could not save decrypted Filen audio." item:item];
+                return;
+            }
+            NSMutableDictionary *managed = [self managedDownloads];
+            managed[item.identifier] = @{
+                @"filename":destination.lastPathComponent,
+                @"name":destination.lastPathComponent,
+                @"mimeType":item.mimeType ?: @"audio/*",
+                @"downloadedAt":@(NSDate.date.timeIntervalSince1970)
+            };
+            [NSUserDefaults.standardUserDefaults setObject:managed forKey:kSGCLManagedDownloadsKey];
+            [self setState:SGCLDownloadDone progress:1 message:@"Downloaded and decrypted from Filen." item:item];
+        }];
+        return;
+    }
     NSURLComponents *c = [NSURLComponents componentsWithString:
         [@"https://www.googleapis.com/drive/v3/files/" stringByAppendingString:(item.targetIdentifier.length ? item.targetIdentifier : item.identifier)]];
     c.queryItems = @[[NSURLQueryItem queryItemWithName:@"alt" value:@"media"], [NSURLQueryItem queryItemWithName:@"supportsAllDrives" value:@"true"]];
