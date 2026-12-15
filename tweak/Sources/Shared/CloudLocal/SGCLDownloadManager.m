@@ -275,7 +275,6 @@ static NSString *SGCLSafeName(NSString *name) {
         if (completion) completion(error);
         return;
     }
-    NSString *filename = entry[@"filename"];
     NSURL *fileURL = [self managedURLForEntry:entry inactive:NO];
     NSURL *inactiveURL = [self managedURLForEntry:entry inactive:YES];
     NSError *error = nil;
