@@ -83,25 +83,81 @@ static NSString *SGCLSafeName(NSString *name) {
 
 - (NSError *)setAlbum:(NSString *)album active:(BOOL)active {
     if (!album.length) return [NSError errorWithDomain:@"SGCLDownloadError" code:10 userInfo:@{NSLocalizedDescriptionKey:@"No album was selected."}];
+
     NSMutableArray *inactiveAlbums = [[NSUserDefaults.standardUserDefaults arrayForKey:kSGCLInactiveAlbumsKey] mutableCopy] ?: [NSMutableArray array];
     if (active) [inactiveAlbums removeObject:album];
     else if (![inactiveAlbums containsObject:album]) [inactiveAlbums addObject:album];
 
+    NSURL *activeRoot = SGCLDownloadManager.destinationDirectory;
+    NSURL *inactiveRoot = [SGCLDownloadManager inactiveDirectory];
+    NSURL *sourceRoot = active ? inactiveRoot : activeRoot;
+    NSURL *destinationRoot = active ? activeRoot : inactiveRoot;
     NSMutableDictionary *managed = [self managedDownloads];
+    NSMutableArray<NSDictionary *> *moves = [NSMutableArray array];
+
+    // Preflight every track before moving anything. A collision therefore cannot leave half an album
+    // switched and half still visible in Spotify Local Files.
     for (NSString *identifier in managed.allKeys) {
         if (![[SGCLAlbums.shared albumForIdentifier:identifier] isEqualToString:album]) continue;
         NSDictionary *entry = managed[identifier];
-        NSURL *source = [self managedURLForEntry:entry inactive:!active];
-        NSURL *destination = [self managedURLForEntry:entry inactive:active];
-        if (!source || !destination || ![NSFileManager.defaultManager fileExistsAtPath:source.path]) continue;
-        if ([NSFileManager.defaultManager fileExistsAtPath:destination.path]) {
-            return [NSError errorWithDomain:@"SGCLDownloadError" code:12 userInfo:@{NSLocalizedDescriptionKey:@"A file with the same name already exists in the destination. No file was overwritten."}];
+        NSURL *activeURL = [self managedURLForEntry:entry inactive:NO];
+        NSURL *inactiveURL = [self managedURLForEntry:entry inactive:YES];
+        if (!activeURL || !inactiveURL) continue;
+
+        BOOL activeExists = [NSFileManager.defaultManager fileExistsAtPath:activeURL.path];
+        BOOL inactiveExists = [NSFileManager.defaultManager fileExistsAtPath:inactiveURL.path];
+        if (activeExists && inactiveExists) {
+            return [NSError errorWithDomain:@"SGCLDownloadError" code:12
+                userInfo:@{NSLocalizedDescriptionKey:@"Both active and inactive copies exist for a track. Nothing was moved; resolve the duplicate before switching this album."}];
         }
-        NSError *moveError = nil;
-        if (![NSFileManager.defaultManager moveItemAtURL:source toURL:destination error:&moveError]) {
-            return moveError ?: [NSError errorWithDomain:@"SGCLDownloadError" code:11 userInfo:@{NSLocalizedDescriptionKey:@"Could not change album availability."}];
+
+        NSURL *source = active ? inactiveURL : activeURL;
+        NSURL *destination = active ? activeURL : inactiveURL;
+        BOOL sourceExists = active ? inactiveExists : activeExists;
+        BOOL destinationExists = active ? activeExists : inactiveExists;
+        if (!sourceExists && destinationExists) continue; // already in the requested state
+        if (!sourceExists) continue; // the managed file is missing; never invent or overwrite it
+        [moves addObject:@{@"source":source, @"destination":destination}];
+    }
+
+    if (moves.count) {
+        NSError *directoryError = nil;
+        if (![NSFileManager.defaultManager createDirectoryAtURL:destinationRoot
+            withIntermediateDirectories:YES attributes:nil error:&directoryError]) {
+            return directoryError ?: [NSError errorWithDomain:@"SGCLDownloadError" code:13
+                userInfo:@{NSLocalizedDescriptionKey:@"Could not prepare the album storage directory."}];
         }
     }
+
+    NSMutableArray<NSDictionary *> *completed = [NSMutableArray array];
+    for (NSDictionary *move in moves) {
+        NSURL *source = move[@"source"];
+        NSURL *destination = move[@"destination"];
+        NSError *moveError = nil;
+        if (![NSFileManager.defaultManager moveItemAtURL:source toURL:destination error:&moveError]) {
+            NSMutableArray<NSString *> *rollbackFailures = [NSMutableArray array];
+            for (NSDictionary *done in completed.reverseObjectEnumerator) {
+                NSURL *doneSource = done[@"source"];
+                NSURL *doneDestination = done[@"destination"];
+                NSError *rollbackError = nil;
+                if ([NSFileManager.defaultManager fileExistsAtPath:doneDestination.path] &&
+                    ![NSFileManager.defaultManager fileExistsAtPath:doneSource.path] &&
+                    ![NSFileManager.defaultManager moveItemAtURL:doneDestination toURL:doneSource error:&rollbackError]) {
+                    [rollbackFailures addObject:rollbackError.localizedDescription ?: doneSource.lastPathComponent];
+                }
+            }
+            NSString *message = moveError.localizedDescription ?: @"Could not change album availability.";
+            if (rollbackFailures.count) {
+                message = [message stringByAppendingFormat:@" Rollback was incomplete: %@",
+                    [rollbackFailures componentsJoinedByString:@"; "]];
+            }
+            return [NSError errorWithDomain:@"SGCLDownloadError" code:11
+                userInfo:@{NSLocalizedDescriptionKey:message}];
+        }
+        [completed addObject:move];
+    }
+
+    // Persist the album state only after every move succeeds.
     [NSUserDefaults.standardUserDefaults setObject:inactiveAlbums forKey:kSGCLInactiveAlbumsKey];
     [NSUserDefaults.standardUserDefaults setObject:managed forKey:kSGCLManagedDownloadsKey];
     [NSNotificationCenter.defaultCenter postNotificationName:SGCLDownloadDidChangeNotification object:nil];
@@ -115,6 +171,13 @@ static NSString *SGCLSafeName(NSString *name) {
 - (NSMutableDictionary<NSString *, NSDictionary *> *)managedDownloads {
     NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:kSGCLManagedDownloadsKey];
     return saved ? [saved mutableCopy] : [NSMutableDictionary dictionary];
+}
+
+- (NSURL *)downloadDirectoryForItem:(SGCLDriveItem *)item {
+    NSString *album = [SGCLAlbums.shared pendingAlbumForIdentifier:item.identifier];
+    return album.length && ![self isAlbumActive:album]
+        ? [SGCLDownloadManager inactiveDirectory]
+        : [SGCLDownloadManager destinationDirectory];
 }
 
 - (BOOL)canRemoveDownloadedItem:(SGCLDriveItem *)item {
@@ -297,7 +360,8 @@ static NSString *SGCLSafeName(NSString *name) {
         return;
     }
 
-    NSURL *destDir = SGCLDownloadManager.destinationDirectory;
+    // If the pending album is inactive, keep the completed download out of Spotify's Documents tree.
+    NSURL *destDir = [self downloadDirectoryForItem:item];
     NSError *directoryError = nil;
     if (![NSFileManager.defaultManager createDirectoryAtURL:destDir withIntermediateDirectories:YES attributes:nil error:&directoryError]) {
         [NSFileManager.defaultManager removeItemAtURL:location error:nil];
