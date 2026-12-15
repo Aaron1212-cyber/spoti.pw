@@ -217,6 +217,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
                 [self.spinner stopAnimating];
                 self.navigationItem.titleView = nil;
                 if (error) {
+                    self.driveAlbumFolders = @[];
                     [self showAlbumFolders:results driveFolders:@[]];
                     [self showError:error];
                     return;
@@ -508,8 +509,8 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         BOOL active = [SGCLDownloadManager.shared isAlbumActive:album];
         if (driveFolder) {
             cell.detailLabel.text = count
-                ? [NSString stringWithFormat:@"%lu downloaded %@ · Google Drive", (unsigned long)count, count == 1 ? @"song" : @"songs"]
-                : @"Google Drive album · tap to download";
+                ? [NSString stringWithFormat:@"%lu downloaded %@ · %@", (unsigned long)count, count == 1 ? @"song" : @"songs", active ? @"Active" : @"Inactive"]
+                : [NSString stringWithFormat:@"Google Drive album · %@", active ? @"tap to download" : @"Inactive · tap to download"];
             cell.coverView.image = [UIImage systemImageNamed:@"folder.fill"];
         } else {
             cell.detailLabel.text = [NSString stringWithFormat:@"%lu %@ · %@", (unsigned long)count, count == 1 ? @"song" : @"songs", active ? @"Active in Spotify" : @"Inactive"];
