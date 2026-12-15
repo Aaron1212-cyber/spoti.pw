@@ -351,7 +351,7 @@ import Security
                     fetch(index+1)
                 } catch {
                     try? handle.close(); try? FileManager.default.removeItem(at:destination)
-                    completion(nil,NSError(domain:"SGCLFilen", code:13, userInfo:[NSLocalizedDescriptionKey:"Could not decrypt Filen audio chunk: \(error.localizedDescription)"]))
+                    finish(nil,NSError(domain:"SGCLFilen", code:13, userInfo:[NSLocalizedDescriptionKey:"Could not decrypt Filen audio chunk: \(error.localizedDescription)"]))
                 }
             }.resume()
         }
