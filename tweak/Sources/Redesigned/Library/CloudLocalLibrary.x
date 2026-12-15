@@ -765,12 +765,12 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         NSString *album = self.albumFolderNames[indexPath.row];
         if (!album.length) return nil;
         __weak typeof(self) weakSelf = self;
-        NSString *storedAlbum = [SGCLAlbums.shared createAlbumNamed:album];
-        if (!storedAlbum.length) return nil;
         BOOL hasDriveFolder = self.driveAlbumFoldersByName[album.lowercaseString] != nil;
-        BOOL active = [SGCLDownloadManager.shared isAlbumActive:storedAlbum];
+        BOOL active = [SGCLDownloadManager.shared isAlbumActive:album];
         UIContextualAction *toggle = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:(active ? @"Deactivate" : @"Activate") handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
-            NSError *error = [SGCLDownloadManager.shared setAlbum:storedAlbum active:!active];
+            NSString *storedAlbum = [SGCLAlbums.shared createAlbumNamed:album];
+            NSError *error = storedAlbum.length ? [SGCLDownloadManager.shared setAlbum:storedAlbum active:!active] :
+                [NSError errorWithDomain:@"SGCLAlbumsError" code:1 userInfo:@{NSLocalizedDescriptionKey:@"Could not create this album."}];
             if (error) [weakSelf showError:error];
             [weakSelf showAlbumFolders:[SGCLDownloadManager.shared downloadedItems] driveFolders:weakSelf.driveAlbumFolders ?: @[]];
             completionHandler(error == nil);
@@ -778,13 +778,13 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         toggle.backgroundColor = active ? UIColor.systemOrangeColor : UIColor.systemGreenColor;
         if (hasDriveFolder) return [UISwipeActionsConfiguration configurationWithActions:@[toggle]];
         UIContextualAction *removeAlbum = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Delete" handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
-            NSError *restoreError = [SGCLDownloadManager.shared setAlbum:storedAlbum active:YES];
+            NSError *restoreError = [SGCLDownloadManager.shared setAlbum:album active:YES];
             if (restoreError) {
                 [weakSelf showError:restoreError];
                 completionHandler(NO);
                 return;
             }
-            [SGCLAlbums.shared deleteAlbumNamed:storedAlbum];
+            [SGCLAlbums.shared deleteAlbumNamed:album];
             [weakSelf showAlbumFolders:[SGCLDownloadManager.shared downloadedItems] driveFolders:weakSelf.driveAlbumFolders ?: @[]];
             completionHandler(YES);
         }];
