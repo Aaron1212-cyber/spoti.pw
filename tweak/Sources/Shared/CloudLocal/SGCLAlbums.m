@@ -76,6 +76,13 @@ static NSString *SGCLCleanAlbumName(NSString *name) {
 - (void)deleteAlbumNamed:(NSString *)name {
     NSString *existing = [self existingAlbumMatching:name ?: @""];
     if (!existing) return;
+    // Deleting an inactive album must never orphan its files outside Spotify's Local Files tree.
+    // Restore the album first, and leave the album and its assignments intact if that fails.
+    NSError *restoreError = [SGCLDownloadManager.shared setAlbum:existing active:YES];
+    if (restoreError) {
+        NSLog(@"[CloudLocal] Could not restore album before deletion: %@", restoreError);
+        return;
+    }
     NSMutableArray *names = [[self storedNames] mutableCopy];
     [names removeObject:existing];
     NSMutableDictionary *map = [[self assignments] mutableCopy];
@@ -84,10 +91,6 @@ static NSString *SGCLCleanAlbumName(NSString *name) {
     }
     [NSUserDefaults.standardUserDefaults setObject:names forKey:kSGCLAlbumsKey];
     [NSUserDefaults.standardUserDefaults setObject:map forKey:kSGCLAlbumAssignmentsKey];
-    if (name.length && ![SGCLDownloadManager.shared isAlbumActive:name]) {
-        NSError *activationError = [SGCLDownloadManager.shared setAlbum:name active:NO];
-        if (activationError) NSLog(@"[CloudLocal] Could not keep inactive album out of Local Files: %@", activationError);
-    }
     [NSNotificationCenter.defaultCenter postNotificationName:SGCLAlbumsDidChangeNotification object:nil];
 }
 
@@ -104,13 +107,11 @@ static NSString *SGCLCleanAlbumName(NSString *name) {
     if (name) map[identifier] = name;
     else [map removeObjectForKey:identifier];
     [NSUserDefaults.standardUserDefaults setObject:map forKey:kSGCLAlbumAssignmentsKey];
-    if (name) {
-        // A downloaded track can be moved into an album after it already exists on disk.
-        // Apply that album's current state immediately instead of leaving it visible by accident.
-        NSError *locationError = [SGCLDownloadManager.shared setAlbum:name
-            active:[SGCLDownloadManager.shared isAlbumActive:name]];
-        if (locationError) NSLog(@"[CloudLocal] Could not sync reassigned track with its album state: %@", locationError);
-    }
+    // Unassigned tracks belong in Spotify Local Files; assigned tracks follow their album's state.
+    NSError *locationError = name
+        ? [SGCLDownloadManager.shared setAlbum:name active:[SGCLDownloadManager.shared isAlbumActive:name]]
+        : [SGCLDownloadManager.shared setIdentifier:identifier active:YES];
+    if (locationError) NSLog(@"[CloudLocal] Could not sync reassigned track with its album state: %@", locationError);
     [NSNotificationCenter.defaultCenter postNotificationName:SGCLAlbumsDidChangeNotification object:nil];
 }
 
@@ -152,11 +153,6 @@ static NSString *SGCLCleanAlbumName(NSString *name) {
         [self.pendingItems removeObjectForKey:identifier];
         [self.pendingAlbums removeObjectForKey:identifier];
         [self assignIdentifier:identifier toAlbum:album];
-        // Reconcile the file's physical location with the album's current state. This also covers
-        // an activation toggle while the download or FLAC conversion was still in flight.
-        NSError *locationError = [SGCLDownloadManager.shared setAlbum:album
-            active:[SGCLDownloadManager.shared isAlbumActive:album]];
-        if (locationError) NSLog(@"[CloudLocal] Could not place completed track in its album state: %@", locationError);
     } else if (status.state == SGCLDownloadFailed) {
         [self.pendingItems removeObjectForKey:identifier];
         [self.pendingAlbums removeObjectForKey:identifier];
