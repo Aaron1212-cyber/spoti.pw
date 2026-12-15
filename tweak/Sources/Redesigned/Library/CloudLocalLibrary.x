@@ -156,7 +156,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     [self.table reloadData];
     [self.spinner stopAnimating];
     self.navigationItem.titleView = nil;
-    self.title = @"Google Drive";
+    self.title = self.usingFilen ? @"Filen" : @"Google Drive";
     self.table.backgroundView = nil;
     UILabel *label = [UILabel new];
     label.text = self.usingFilen ? @"Sign in to browse your Filen storage." : @"Sign in to browse your Google Drive.";
@@ -479,8 +479,15 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 }
 
 - (void)modeChanged:(UISegmentedControl *)sender {
+    BOOL previousProviderWasFilen = self.usingFilen;
     if (sender.selectedSegmentIndex == 0) self.usingFilen = NO;
     else if (sender.selectedSegmentIndex == 3) self.usingFilen = YES;
+    if (previousProviderWasFilen != self.usingFilen) {
+        self.folderID = nil;
+        self.folderName = self.usingFilen ? @"Filen" : @"My Drive";
+        self.query = nil;
+        self.search.text = @"";
+    }
     self.showingDownloads = sender.selectedSegmentIndex == 1;
     self.showingAlbums = sender.selectedSegmentIndex == 2;
     self.selectedAlbum = nil;
