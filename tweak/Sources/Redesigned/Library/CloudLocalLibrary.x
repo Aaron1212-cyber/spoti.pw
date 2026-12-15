@@ -369,7 +369,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     self.table.backgroundView = nil;
     if (!names.count) {
         UILabel *empty = [UILabel new];
-        empty.text = self.query.length ? @"No albums match your search." : @"No album folders found in Google Drive. Create a folder in Drive or use New Album.";
+        empty.text = self.query.length ? @"No albums match your search." : [NSString stringWithFormat:@"No album folders found in %@. Create a folder in your cloud storage or use New Album.", self.usingFilen ? @"Filen" : @"Google Drive"];
         empty.textColor = UIColor.secondaryLabelColor;
         empty.textAlignment = NSTextAlignmentCenter;
         empty.numberOfLines = 0;
@@ -698,7 +698,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 - (void)confirmDownloadDriveAlbum:(SGCLDriveItem *)folder {
     NSString *albumName = folder.name ?: @"";
     UIAlertController *choice = [UIAlertController alertControllerWithTitle:albumName
-        message:@"Download every audio file in this Google Drive folder, including nested folders, and group the tracks under this album in CloudLocal?"
+        message:[NSString stringWithFormat:@"Download every audio file in this %@ folder, including nested folders, and group the tracks under this album in CloudLocal?", self.usingFilen ? @"Filen" : @"Google Drive"]
         preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     [choice addAction:[UIAlertAction actionWithTitle:@"Download Album" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
