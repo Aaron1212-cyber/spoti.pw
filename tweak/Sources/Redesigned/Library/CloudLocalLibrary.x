@@ -281,15 +281,35 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 
     NSString *needle = self.query.lowercaseString;
     NSMutableArray<NSString *> *names = [NSMutableArray array];
+    NSMutableDictionary<NSString *, SGCLDriveItem *> *driveByName = [NSMutableDictionary dictionary];
     for (NSString *album in [SGCLAlbums.shared albumNames]) {
         if (!needle.length || [album.lowercaseString containsString:needle]) [names addObject:album];
+    }
+    // Every folder directly under Google Drive's root represents an album.
+    // Keep its Drive ID so selecting it imports the complete folder, not just its name.
+    for (SGCLDriveItem *folder in driveFolders) {
+        if (!folder.isFolder || !folder.name.length) continue;
+        NSString *key = folder.name.lowercaseString;
+        driveByName[key] = folder;
+        BOOL alreadyListed = NO;
+        for (NSString *existing in names) {
+            if ([existing caseInsensitiveCompare:folder.name] == NSOrderedSame) {
+                alreadyListed = YES;
+                break;
+            }
+        }
+        if (!alreadyListed && (!needle.length || [folder.name.lowercaseString containsString:needle])) {
+            [names addObject:folder.name];
+        }
     }
     if ([counts[@""] unsignedIntegerValue] &&
         (!needle.length || [@"no album" containsString:needle] || [@"unsorted" containsString:needle])) {
         [names addObject:@""];
     }
+    [names sortUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
     self.albumFolderNames = names;
     self.albumTrackCounts = counts;
+    self.driveAlbumFoldersByName = driveByName;
     self.items = @[];
     self.sectionTitles = @[];
     self.sectionRows = @[];
@@ -297,7 +317,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     self.table.backgroundView = nil;
     if (!names.count) {
         UILabel *empty = [UILabel new];
-        empty.text = self.query.length ? @"No albums match your search." : @"No albums yet. Tap New Album to create one.";
+        empty.text = self.query.length ? @"No albums match your search." : @"No album folders found in Google Drive. Create a folder in Drive or use New Album.";
         empty.textColor = UIColor.secondaryLabelColor;
         empty.textAlignment = NSTextAlignmentCenter;
         empty.numberOfLines = 0;
@@ -305,7 +325,6 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     }
     [self.table reloadData];
 }
-
 - (void)updateNavigationButton {
     if (self.showingAlbums) {
         self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"New Album"
