@@ -104,6 +104,13 @@ static NSString *SGCLCleanAlbumName(NSString *name) {
     if (name) map[identifier] = name;
     else [map removeObjectForKey:identifier];
     [NSUserDefaults.standardUserDefaults setObject:map forKey:kSGCLAlbumAssignmentsKey];
+    if (name) {
+        // A downloaded track can be moved into an album after it already exists on disk.
+        // Apply that album's current state immediately instead of leaving it visible by accident.
+        NSError *locationError = [SGCLDownloadManager.shared setAlbum:name
+            active:[SGCLDownloadManager.shared isAlbumActive:name]];
+        if (locationError) NSLog(@"[CloudLocal] Could not sync reassigned track with its album state: %@", locationError);
+    }
     [NSNotificationCenter.defaultCenter postNotificationName:SGCLAlbumsDidChangeNotification object:nil];
 }
 
