@@ -364,69 +364,126 @@ import Security
     public func download(_ item: SGCLFilenItem, completion: @escaping (URL?, NSError?) -> Void) {
         guard signedIn, [1, 2, 3].contains(item.encryptionVersion), !item.isFolder, item.chunks > 0, !item.bucket.isEmpty,
               !item.region.isEmpty, !item.fileKey.isEmpty else {
-            completion(nil,NSError(domain:"SGCLFilen", code:10, userInfo:[NSLocalizedDescriptionKey:"Filen file metadata is incomplete"]))
+            completion(nil, NSError(domain:"SGCLFilen", code:10, userInfo:[NSLocalizedDescriptionKey:"Filen file metadata is incomplete"]))
             return
         }
-        let finish: (URL?, NSError?) -> Void = { url, error in DispatchQueue.main.async { completion(url,error) } }
+
+        let finish: (URL?, NSError?) -> Void = { url, error in
+            DispatchQueue.main.async { completion(url, error) }
+        }
         let destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        FileManager.default.createFile(atPath:destination.path, contents:nil)
-        guard let handle = try? FileHandle(forWritingTo:destination) else {
-            completion(nil,NSError(domain:"SGCLFilen", code:11, userInfo:[NSLocalizedDescriptionKey:"Could not create temporary download file"]))
+        guard FileManager.default.createFile(atPath:destination.path, contents:nil),
+              let handle = try? FileHandle(forWritingTo:destination) else {
+            finish(nil, NSError(domain:"SGCLFilen", code:11, userInfo:[NSLocalizedDescriptionKey:"Could not create temporary download file"]))
             return
         }
+
         let hosts = ["egest.filen.io","egest.filen.net","egest.filen-1.net","egest.filen-2.net","egest.filen-3.net","egest.filen-4.net","egest.filen-5.net","egest.filen-6.net"]
-        func fetch(_ index: Int) {
-            if index >= item.chunks {
-                try? handle.close()
-                finish(destination,nil); return
+        var totalBytes: Int64 = 0
+
+        func abort(_ error: NSError) {
+            try? handle.close()
+            try? FileManager.default.removeItem(at:destination)
+            finish(nil, error)
+        }
+
+        func fetch(_ chunkIndex: Int, _ hostIndex: Int) {
+            if chunkIndex >= item.chunks {
+                do {
+                    try handle.close()
+                    if item.size > 0 && totalBytes != item.size {
+                        try? FileManager.default.removeItem(at:destination)
+                        finish(nil, NSError(domain:"SGCLFilen", code:19, userInfo:[
+                            NSLocalizedDescriptionKey:"Filen file size mismatch: expected \(item.size) bytes, received \(totalBytes) bytes."
+                        ]))
+                    } else {
+                        finish(destination, nil)
+                    }
+                } catch {
+                    try? FileManager.default.removeItem(at:destination)
+                    finish(nil, error as NSError)
+                }
+                return
             }
-            let host = hosts[index % hosts.count]
-            let url = URL(string:"https://\(host)/\(item.region)/\(item.bucket)/\(item.identifier)/\(index)")!
+
+            if hostIndex >= hosts.count {
+                abort(NSError(domain:"SGCLFilen", code:12, userInfo:[
+                    NSLocalizedDescriptionKey:"Filen chunk \(chunkIndex + 1)/\(item.chunks) failed on all \(hosts.count) download hosts."
+                ]))
+                return
+            }
+
+            let host = hosts[hostIndex]
+            let url = URL(string:"https://\(host)/\(item.region)/\(item.bucket)/\(item.identifier)/\(chunkIndex)")!
             var req = URLRequest(url:url)
             req.setValue("Bearer " + (self.apiKey ?? ""), forHTTPHeaderField:"Authorization")
-            URLSession.shared.dataTask(with:req) { data, response, error in
-                if let error { try? handle.close(); try? FileManager.default.removeItem(at:destination); finish(nil,error as NSError); return }
-                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                      let data, data.count >= 28 else {
-                    try? handle.close(); try? FileManager.default.removeItem(at:destination)
-                    finish(nil,NSError(domain:"SGCLFilen", code:(response as? HTTPURLResponse)?.statusCode ?? 12,
-                        userInfo:[NSLocalizedDescriptionKey:"Filen chunk download failed"])); return
+            req.timeoutInterval = 45
+
+            URLSession.shared.dataTask(with:req) { data, response, networkError in
+                var failure: String?
+                if let networkError {
+                    failure = "\(host): \(networkError.localizedDescription)"
+                } else if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                    let body = data.flatMap { String(data:$0, encoding:.utf8) } ?? ""
+                    let detail = body.isEmpty ? "Request failed" : String(body.prefix(300))
+                    failure = "\(host): HTTP \(http.statusCode): \(detail)"
+                } else if !(response is HTTPURLResponse) {
+                    failure = "\(host): invalid HTTP response"
+                } else if data == nil || data!.count < 28 {
+                    failure = "\(host): response was shorter than the minimum encrypted chunk size"
                 }
+
+                if let failure {
+                    NSLog("[CloudLocal][Filen] Chunk %ld/%ld host %ld/%ld failed: %@", chunkIndex + 1, item.chunks, hostIndex + 1, hosts.count, failure)
+                    fetch(chunkIndex, hostIndex + 1)
+                    return
+                }
+
                 do {
+                    let encrypted = data!
+                    let clear: Data
                     if item.encryptionVersion == 1 {
-                        let clear = try self.decryptLegacyCBC(data, key:item.fileKey)
-                        try handle.write(contentsOf:clear)
-                        fetch(index+1)
-                        return
-                    }
-                    let keyData: Data
-                    let nonceData: Data
-                    if item.encryptionVersion == 2 {
-                        keyData = Data(item.fileKey.utf8)
-                        nonceData = Data(data.prefix(12))
-                    } else if item.encryptionVersion == 3, item.fileKey.count == 64 {
-                        var bytes:[UInt8] = []
-                        var index = item.fileKey.startIndex
-                        while index < item.fileKey.endIndex {
-                            let next = item.fileKey.index(index, offsetBy:2)
-                            guard let byte = UInt8(item.fileKey[index..<next], radix:16) else { throw NSError(domain:"SGCLFilen", code:14, userInfo:[NSLocalizedDescriptionKey:"Invalid file key"]) }
-                            bytes.append(byte); index = next
-                        }
-                        keyData = Data(bytes); nonceData = Data(data.prefix(12))
+                        clear = try self.decryptLegacyCBC(encrypted, key:item.fileKey)
                     } else {
-                        throw NSError(domain:"SGCLFilen", code:15, userInfo:[NSLocalizedDescriptionKey:"This Filen file uses an unsupported encryption version"])
+                        let keyData: Data
+                        if item.encryptionVersion == 2 {
+                            keyData = Data(item.fileKey.utf8)
+                        } else if item.encryptionVersion == 3, item.fileKey.count == 64 {
+                            var bytes:[UInt8] = []
+                            var keyCursor = item.fileKey.startIndex
+                            while keyCursor < item.fileKey.endIndex {
+                                let next = item.fileKey.index(keyCursor, offsetBy:2)
+                                guard let byte = UInt8(item.fileKey[keyCursor..<next], radix:16) else {
+                                    throw NSError(domain:"SGCLFilen", code:14, userInfo:[NSLocalizedDescriptionKey:"Invalid Filen file key"])
+                                }
+                                bytes.append(byte)
+                                keyCursor = next
+                            }
+                            keyData = Data(bytes)
+                        } else {
+                            throw NSError(domain:"SGCLFilen", code:15, userInfo:[NSLocalizedDescriptionKey:"This Filen file uses an unsupported encryption version"])
+                        }
+
+                        let nonce = try AES.GCM.Nonce(data:encrypted.prefix(12))
+                        let sealed = try AES.GCM.SealedBox(
+                            nonce:nonce,
+                            ciphertext:Data(encrypted.dropFirst(12).dropLast(16)),
+                            tag:Data(encrypted.suffix(16))
+                        )
+                        clear = try AES.GCM.open(sealed, using:SymmetricKey(data:keyData))
                     }
-                    let nonce = try AES.GCM.Nonce(data:nonceData)
-                    let sealed = try AES.GCM.SealedBox(nonce:nonce, ciphertext:data.dropFirst(12).dropLast(16), tag:data.suffix(16))
-                    let clear = try AES.GCM.open(sealed, using:SymmetricKey(data:keyData))
+
                     try handle.write(contentsOf:clear)
-                    fetch(index+1)
+                    totalBytes += Int64(clear.count)
+                    NSLog("[CloudLocal][Filen] Downloaded and decrypted chunk %ld/%ld via %@", chunkIndex + 1, item.chunks, host)
+                    fetch(chunkIndex + 1, 0)
                 } catch {
-                    try? handle.close(); try? FileManager.default.removeItem(at:destination)
-                    finish(nil,NSError(domain:"SGCLFilen", code:13, userInfo:[NSLocalizedDescriptionKey:"Could not decrypt Filen audio chunk: \(error.localizedDescription)"]))
+                    NSLog("[CloudLocal][Filen] Chunk %ld/%ld from %@ failed validation/decryption: %@", chunkIndex + 1, item.chunks, host, error.localizedDescription)
+                    fetch(chunkIndex, hostIndex + 1)
                 }
             }.resume()
         }
-        fetch(0)
+
+        fetch(0, 0)
     }
 }
