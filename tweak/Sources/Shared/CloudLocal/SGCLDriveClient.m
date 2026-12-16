@@ -288,4 +288,84 @@ static NSString *SGCLSHA256Base64URL(NSString *input) {
     }];
 }
 
+#pragma mark Album history
+
+- (NSURL *)historyCacheDirectory {
+    NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *directory = [support URLByAppendingPathComponent:@"CloudLocal/DriveHistory" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:nil];
+    return directory;
+}
+
+- (void)loadHistoryForFolder:(NSString *)folderID completion:(void (^)(NSString *, NSError *))completion {
+    if (!folderID.length) {
+        completion(nil, [NSError errorWithDomain:SGCLErrorDomain code:SGCLErrorAPI userInfo:@{NSLocalizedDescriptionKey:@"Missing Drive album folder ID."}]);
+        return;
+    }
+    NSURL *cacheURL = [[self historyCacheDirectory] URLByAppendingPathComponent:
+        [[folderID dataUsingEncoding:NSUTF8StringEncoding].base64EncodedStringWithOptions:0 stringByReplacingOccurrencesOfString:@"/" withString:@"_"]];
+    NSURL *metaURL = [cacheURL URLByAppendingPathExtension:@"json"];
+    NSURL *textURL = [cacheURL URLByAppendingPathExtension:@"md"];
+    NSDictionary *cached = [NSDictionary dictionaryWithContentsOfURL:metaURL];
+    NSURLComponents *list = [NSURLComponents componentsWithString:@"https://www.googleapis.com/drive/v3/files"];
+    list.queryItems = @[
+        [NSURLQueryItem queryItemWithName:@"q" value:[NSString stringWithFormat:@"'%@' in parents and (name = 'history.md' or name = 'history.txt') and trashed = false", folderID]],
+        [NSURLQueryItem queryItemWithName:@"fields" value:@"files(id,name,modifiedTime)"],
+        [NSURLQueryItem queryItemWithName:@"pageSize" value:@"10"],
+        [NSURLQueryItem queryItemWithName:@"supportsAllDrives" value:@"true"],
+        [NSURLQueryItem queryItemWithName:@"includeItemsFromAllDrives" value:@"true"]
+    ];
+    [self authorizedRequestForURL:list.URL completion:^(NSMutableURLRequest *request, NSError *requestError) {
+        if (requestError) { completion(nil, requestError); return; }
+        [[NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (error) { completion(nil, error); return; }
+                NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
+                if (http.statusCode == 401) {
+                    [self invalidateAccessToken];
+                    [self loadHistoryForFolder:folderID completion:completion];
+                    return;
+                }
+                if (http.statusCode < 200 || http.statusCode >= 300) {
+                    completion(nil, [NSError errorWithDomain:SGCLErrorDomain code:SGCLErrorAPI userInfo:@{NSLocalizedDescriptionKey:@"Could not look up history.md in this Drive album."}]);
+                    return;
+                }
+                NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                NSArray *files = json[@"files"];
+                NSDictionary *chosen = nil;
+                for (NSDictionary *file in files) if ([file[@"name"] isEqualToString:@"history.md"]) { chosen = file; break; }
+                if (!chosen) for (NSDictionary *file in files) if ([file[@"name"] isEqualToString:@"history.txt"]) { chosen = file; break; }
+                if (!chosen) { completion(@"", nil); return; }
+                NSString *fileID = chosen[@"id"];
+                NSString *modified = chosen[@"modifiedTime"] ?: @"";
+                if ([cached[@"fileID"] isEqualToString:fileID] && [cached[@"modifiedTime"] isEqualToString:modified]) {
+                    NSString *saved = [NSString stringWithContentsOfURL:textURL encoding:NSUTF8StringEncoding error:nil];
+                    if (saved) { completion(saved, nil); return; }
+                }
+                NSURL *contentURL = [NSURL URLWithString:[NSString stringWithFormat:@"https://www.googleapis.com/drive/v3/files/%@?alt=media", fileID]];
+                [self authorizedRequestForURL:contentURL completion:^(NSMutableURLRequest *contentRequest, NSError *authError) {
+                    if (authError) { completion(nil, authError); return; }
+                    [[NSURLSession.sharedSession dataTaskWithRequest:contentRequest completionHandler:^(NSData *body, NSURLResponse *contentResponse, NSError *contentError) {
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            NSHTTPURLResponse *contentHTTP = (NSHTTPURLResponse *)contentResponse;
+                            if (contentError || !contentHTTP || contentHTTP.statusCode < 200 || contentHTTP.statusCode >= 300) {
+                                completion(nil, contentError ?: [NSError errorWithDomain:SGCLErrorDomain code:SGCLErrorAPI userInfo:@{NSLocalizedDescriptionKey:@"Could not download the album history file."}]);
+                                return;
+                            }
+                            NSString *markdown = [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding];
+                            if (!markdown) {
+                                completion(nil, [NSError errorWithDomain:SGCLErrorDomain code:SGCLErrorAPI userInfo:@{NSLocalizedDescriptionKey:@"history.md is not valid UTF-8 text."}]);
+                                return;
+                            }
+                            [markdown writeToURL:textURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                            @{@"fileID":fileID, @"modifiedTime":modified}.writeToURL(metaURL, atomically:YES);
+                            completion(markdown, nil);
+                        });
+                    }] resume];
+                }];
+            });
+        }] resume];
+    }];
+}
+
 @end

@@ -8,11 +8,49 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 
+@interface SGCLHistoryViewController : UIViewController
+@property(nonatomic, copy) NSString *historyMarkdown;
+@end
+@implementation SGCLHistoryViewController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.title = @"Album Information";
+    UITextView *text = [UITextView new];
+    text.translatesAutoresizingMaskIntoConstraints = NO;
+    text.editable = NO;
+    text.selectable = YES;
+    text.backgroundColor = UIColor.clearColor;
+    text.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    NSError *markdownError = nil;
+    if (@available(iOS 15.0, *)) {
+        NSAttributedString *formatted = [[NSAttributedString alloc] initWithMarkdownString:self.historyMarkdown ?: @""
+            options:[[NSAttributedString MarkdownParsingOptions alloc] init] baseURL:nil error:&markdownError];
+        if (formatted) text.attributedText = formatted;
+        else text.text = self.historyMarkdown ?: @"No album history was found.";
+    } else {
+        text.text = self.historyMarkdown ?: @"No album history was found.";
+    }
+    [self.view addSubview:text];
+    [NSLayoutConstraint activateConstraints:@[
+        [text.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:18],
+        [text.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-18],
+        [text.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:12],
+        [text.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-12]
+    ]];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+        target:self action:@selector(close)];
+}
+- (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
+@end
+
 @interface SGCLDriveCell : UITableViewCell
 @property(nonatomic, strong) UIImageView *coverView;
 @property(nonatomic, strong) UILabel *nameLabel;
 @property(nonatomic, strong) UILabel *detailLabel;
 @property(nonatomic, copy) NSString *representedIdentifier;
+@property(nonatomic, copy) NSString *representedFolderID;
+@property(nonatomic, strong) UIButton *infoButton;
 @end
 @implementation SGCLDriveCell
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
@@ -30,13 +68,19 @@
         _detailLabel = [UILabel new]; _detailLabel.translatesAutoresizingMaskIntoConstraints = NO;
         _detailLabel.font = [UIFont systemFontOfSize:13]; _detailLabel.textColor = UIColor.secondaryLabelColor;
         _detailLabel.numberOfLines = 1; _detailLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-        [self.contentView addSubview:_coverView]; [self.contentView addSubview:_nameLabel]; [self.contentView addSubview:_detailLabel];
+        _infoButton = [UIButton buttonWithType:UIButtonTypeInfoLight];
+        _infoButton.translatesAutoresizingMaskIntoConstraints = NO;
+        _infoButton.hidden = YES;
+        [self.contentView addSubview:_coverView]; [self.contentView addSubview:_nameLabel]; [self.contentView addSubview:_detailLabel]; [self.contentView addSubview:_infoButton];
         [NSLayoutConstraint activateConstraints:@[
             [_coverView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:12],
             [_coverView.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
             [_coverView.widthAnchor constraintEqualToConstant:56], [_coverView.heightAnchor constraintEqualToConstant:56],
             [_nameLabel.leadingAnchor constraintEqualToAnchor:_coverView.trailingAnchor constant:12],
-            [_nameLabel.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-12],
+            [_nameLabel.trailingAnchor constraintEqualToAnchor:self.infoButton.leadingAnchor constant:-8],
+            [_infoButton.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-12],
+            [_infoButton.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+            [_infoButton.widthAnchor constraintEqualToConstant:30], [_infoButton.heightAnchor constraintEqualToConstant:30],
             [_nameLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:7],
             [_nameLabel.heightAnchor constraintLessThanOrEqualToConstant:40],
             [_detailLabel.leadingAnchor constraintEqualToAnchor:_nameLabel.leadingAnchor],
@@ -77,6 +121,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 @property(nonatomic) BOOL showingAlbums;
 @property(nonatomic) BOOL usingFilen;
 @property(nonatomic, copy) NSString *selectedAlbum;
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSArray<SGCLDriveItem *> *> *albumDownloadItemsByName;
 @end
 
 @implementation SGCLBrowserController
@@ -91,6 +136,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         _albumTrackCounts = @{};
         _driveAlbumFolders = @[];
         _driveAlbumFoldersByName = @{};
+        _albumDownloadItemsByName = [NSMutableDictionary dictionary];
         _folderName = @"My Drive";
     }
     return self;
@@ -567,12 +613,26 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         NSUInteger count = [self.albumTrackCounts[album] unsignedIntegerValue];
         SGCLDriveItem *driveFolder = self.driveAlbumFoldersByName[album.lowercaseString];
         cell.representedIdentifier = album;
+        cell.representedFolderID = driveFolder.identifier;
+        cell.infoButton.hidden = !(driveFolder && !self.usingFilen);
+        [cell.infoButton removeTarget:nil action:NULL forControlEvents:UIControlEventTouchUpInside];
+        [cell.infoButton addTarget:self action:@selector(albumInfoTapped:) forControlEvents:UIControlEventTouchUpInside];
         cell.nameLabel.text = album.length ? album : @"No Album";
         BOOL active = [SGCLDownloadManager.shared isAlbumActive:album];
         if (driveFolder) {
-            cell.detailLabel.text = count
-                ? [NSString stringWithFormat:@"%lu downloaded %@ · %@", (unsigned long)count, count == 1 ? @"song" : @"songs", active ? @"Active" : @"Inactive"]
-                : [NSString stringWithFormat:@"%@ album · %@", self.usingFilen ? @"Filen" : @"Google Drive", active ? @"tap to download" : @"Inactive · tap to download"];
+            NSArray<SGCLDriveItem *> *batch = self.albumDownloadItemsByName[album.lowercaseString];
+            NSUInteger finished = 0; double fraction = 0;
+            for (SGCLDriveItem *track in batch) {
+                SGCLDownloadStatus *status = [SGCLDownloadManager.shared statusForItem:track];
+                if (status.state == SGCLDownloadDone) { finished++; fraction += 1.0; }
+                else if (status.state == SGCLDownloadRunning && status.progress >= 0) fraction += MIN(1.0, status.progress);
+            }
+            BOOL downloading = batch.count && finished < batch.count;
+            NSInteger percent = batch.count ? (NSInteger)floor((fraction / batch.count) * 100.0) : 0;
+            cell.detailLabel.text = downloading
+                ? [NSString stringWithFormat:@"Downloading · %lu/%lu tracks · %ld%%", (unsigned long)finished, (unsigned long)batch.count, (long)percent]
+                : (count ? [NSString stringWithFormat:@"%lu downloaded %@ · %@", (unsigned long)count, count == 1 ? @"song" : @"songs", active ? @"Active" : @"Inactive"]
+                         : [NSString stringWithFormat:@"%@ album · %@", self.usingFilen ? @"Filen" : @"Google Drive", active ? @"tap to download" : @"Inactive · tap to download"]);
             cell.coverView.image = [UIImage systemImageNamed:@"folder.fill"];
         } else {
             cell.detailLabel.text = [NSString stringWithFormat:@"%lu %@ · %@", (unsigned long)count, count == 1 ? @"song" : @"songs", active ? @"Active in Spotify" : @"Inactive"];
@@ -693,6 +753,24 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     };
     if (self.usingFilen) [SGCLFilenClient.shared listFolder:folderID completion:received];
     else [SGCLDriveClient.shared listFolder:folderID query:nil completion:received];
+}
+
+- (void)albumInfoTapped:(UIButton *)sender {
+    SGCLDriveCell *cell = (SGCLDriveCell *)sender.superview.superview;
+    NSString *album = cell.representedIdentifier;
+    NSString *folderID = cell.representedFolderID;
+    if (!folderID.length || self.usingFilen) return;
+    sender.enabled = NO;
+    [SGCLDriveClient.shared loadHistoryForFolder:folderID completion:^(NSString *markdown, NSError *error) {
+        sender.enabled = YES;
+        if (error) { [self showError:error]; return; }
+        SGCLHistoryViewController *content = [SGCLHistoryViewController new];
+        content.historyMarkdown = markdown.length ? markdown : @"No history.md was found in this Drive album folder.";
+        UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:content];
+        content.title = album.length ? album : @"Album Information";
+        navigation.modalPresentationStyle = UIModalPresentationPageSheet;
+        [self presentViewController:navigation animated:YES completion:nil];
+    }];
 }
 
 - (void)openDownloadedAlbum:(NSString *)album {
