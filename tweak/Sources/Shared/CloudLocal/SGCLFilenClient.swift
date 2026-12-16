@@ -363,7 +363,8 @@ import Security
 
     public func download(_ item: SGCLFilenItem, completion: @escaping (URL?, NSError?) -> Void) {
         guard signedIn, [1, 2, 3].contains(item.encryptionVersion), !item.isFolder, item.chunks > 0, !item.bucket.isEmpty,
-              !item.region.isEmpty, !item.fileKey.isEmpty else {
+              !item.region.isEmpty, !item.fileKey.isEmpty,
+              let fileIdentifier = item.identifier, !fileIdentifier.isEmpty else {
             completion(nil, NSError(domain:"SGCLFilen", code:10, userInfo:[NSLocalizedDescriptionKey:"Filen file metadata is incomplete"]))
             return
         }
@@ -418,11 +419,14 @@ import Security
             // Match the diagnostic client: percent-encode each path segment independently.
             // URL(string:) interpolation alone can treat reserved characters as URL syntax.
             let segmentAllowed = CharacterSet(charactersIn:"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
-            let segments = [item.region, item.bucket, item.identifier, String(chunkIndex)]
-            guard let encodedSegments = Optional(segments.compactMap { $0.addingPercentEncoding(withAllowedCharacters:segmentAllowed) }),
-                  encodedSegments.count == segments.count else {
-                abort(NSError(domain:"SGCLFilen", code:20, userInfo:[NSLocalizedDescriptionKey:"Could not encode Filen download path components"]))
-                return
+            let segments: [String] = [item.region, item.bucket, fileIdentifier, String(chunkIndex)]
+            var encodedSegments: [String] = []
+            for segment in segments {
+                guard let encoded = segment.addingPercentEncoding(withAllowedCharacters:segmentAllowed) else {
+                    abort(NSError(domain:"SGCLFilen", code:20, userInfo:[NSLocalizedDescriptionKey:"Could not encode Filen download path components"]))
+                    return
+                }
+                encodedSegments.append(encoded)
             }
             var components = URLComponents()
             components.scheme = "https"
