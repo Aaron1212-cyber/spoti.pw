@@ -12,6 +12,7 @@
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/PlayerState.h"
 #import "NowPlayingBar.h"
+#import "Shared/LockScreenArtwork/LockScreenArtwork.h"
 
 // A swipe that goes this far across, or is let go of this fast, skips.
 static const CGFloat kCommitFraction = 0.25;
@@ -168,7 +169,7 @@ static __weak SGRMiniPlayer *sg_miniPlayer;
 - (void)findArtwork {
     UIImageView *source = SGRNowPlayingArtworkView();
     if (source != _source) [self watchSource:source];
-    UIImage *image = source.image;
+    UIImage *image = source.image ?: SGCurrentNowPlayingArtworkImage();
     if (image && _artwork.image != image) _artwork.image = image;
 }
 

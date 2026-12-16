@@ -831,12 +831,45 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     [self.table reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
 }
 
+- (void)removeDownloadedSongsForAlbum:(NSString *)album {
+    if (!album.length) return;
+    NSArray<SGCLDriveItem *> *items = [SGCLDownloadManager.shared downloadedItems];
+    NSPredicate *belongs = [NSPredicate predicateWithBlock:^BOOL(SGCLDriveItem *item, NSDictionary *bindings) {
+        return [[SGCLAlbums.shared albumForIdentifier:item.identifier] isEqualToString:album]
+            && [SGCLDownloadManager.shared canRemoveDownloadedItem:item];
+    }];
+    NSArray<SGCLDriveItem *> *managedItems = [items filteredArrayUsingPredicate:belongs];
+    if (!managedItems.count) return;
+
+    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Remove downloaded songs?"
+        message:[NSString stringWithFormat:@"Remove all %lu downloaded %@ from “%@”? This only removes files managed by CloudLocal.",
+                 (unsigned long)managedItems.count, managedItems.count == 1 ? @"song" : @"songs", album]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Remove Songs" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        __block NSError *firstError = nil;
+        // removeDownloadedItem completes synchronously after its managed file operations.
+        for (SGCLDriveItem *item in managedItems) {
+            [SGCLDownloadManager.shared removeDownloadedItem:item completion:^(NSError *error) {
+                if (error && !firstError) firstError = error;
+            }];
+            if (firstError) break;
+        }
+        if (firstError) [self showError:firstError];
+        [self loadItems];
+    }]];
+    UIPopoverPresentationController *popover = confirm.popoverPresentationController;
+    if (popover) { popover.sourceView = self.view; popover.sourceRect = self.view.bounds; }
+    [self presentViewController:confirm animated:YES completion:nil];
+}
+
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (self.showingAlbums) {
         NSString *album = self.albumFolderNames[indexPath.row];
         if (!album.length) return nil;
         __weak typeof(self) weakSelf = self;
         BOOL hasDriveFolder = self.driveAlbumFoldersByName[album.lowercaseString] != nil;
+        NSUInteger trackCount = [self.albumTrackCounts[album] unsignedIntegerValue];
         BOOL active = [SGCLDownloadManager.shared isAlbumActive:album];
         UIContextualAction *toggle = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:(active ? @"Deactivate" : @"Activate") handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
             NSString *storedAlbum = [SGCLAlbums.shared createAlbumNamed:album];
@@ -847,7 +880,17 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
             completionHandler(error == nil);
         }];
         toggle.backgroundColor = active ? UIColor.systemOrangeColor : UIColor.systemGreenColor;
-        if (hasDriveFolder) return [UISwipeActionsConfiguration configurationWithActions:@[toggle]];
+        NSMutableArray<UIContextualAction *> *actions = [NSMutableArray array];
+        if (trackCount) {
+            UIContextualAction *removeSongs = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Remove Songs" handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
+                [weakSelf removeDownloadedSongsForAlbum:album];
+                completionHandler(YES);
+            }];
+            removeSongs.backgroundColor = UIColor.systemRedColor;
+            [actions addObject:removeSongs];
+        }
+        [actions addObject:toggle];
+        if (hasDriveFolder) return [UISwipeActionsConfiguration configurationWithActions:actions];
         UIContextualAction *removeAlbum = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Delete" handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
             NSError *restoreError = [SGCLDownloadManager.shared setAlbum:album active:YES];
             if (restoreError) {
@@ -859,7 +902,8 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
             [weakSelf showAlbumFolders:[SGCLDownloadManager.shared downloadedItems] driveFolders:weakSelf.driveAlbumFolders ?: @[]];
             completionHandler(YES);
         }];
-        return [UISwipeActionsConfiguration configurationWithActions:@[removeAlbum, toggle]];
+        [actions insertObject:removeAlbum atIndex:0];
+        return [UISwipeActionsConfiguration configurationWithActions:actions];
     }
     SGCLDriveItem *item = [self itemAtIndexPath:indexPath];
     if (!item || item.isFolder || ![SGCLDownloadManager.shared canRemoveDownloadedItem:item]) return nil;

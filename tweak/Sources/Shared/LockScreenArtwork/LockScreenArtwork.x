@@ -35,6 +35,10 @@ static UIImage *coverImage(CGSize size) {
     return [cover imageWithSize:size] ?: [cover imageWithSize:cover.bounds.size];
 }
 
+UIImage *SGCurrentNowPlayingArtworkImage(void) {
+    return coverImage(CGSizeMake(1024, 1024));
+}
+
 // The system drops the whole artwork when the still is more than 3 % off the shape it asked for.
 static UIImage *filled(UIImage *image, CGSize size) {
     if (!image || size.width < 1 || size.height < 1 || image.size.width < 1 || image.size.height < 1) return image;
