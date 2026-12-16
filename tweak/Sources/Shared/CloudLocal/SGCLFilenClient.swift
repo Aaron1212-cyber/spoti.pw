@@ -415,10 +415,27 @@ import Security
             }
 
             let host = hosts[hostIndex]
-            let url = URL(string:"https://\(host)/\(item.region)/\(item.bucket)/\(item.identifier)/\(chunkIndex)")!
-            var req = URLRequest(url:url)
+            // Match the diagnostic client: percent-encode each path segment independently.
+            // URL(string:) interpolation alone can treat reserved characters as URL syntax.
+            let segmentAllowed = CharacterSet(charactersIn:"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+            let segments = [item.region, item.bucket, item.identifier, String(chunkIndex)]
+            guard let encodedSegments = Optional(segments.compactMap { $0.addingPercentEncoding(withAllowedCharacters:segmentAllowed) }),
+                  encodedSegments.count == segments.count else {
+                abort(NSError(domain:"SGCLFilen", code:20, userInfo:[NSLocalizedDescriptionKey:"Could not encode Filen download path components"]))
+                return
+            }
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = host
+            components.percentEncodedPath = "/" + encodedSegments.joined(separator:"/")
+            guard let url = components.url else {
+                fetch(chunkIndex, hostIndex + 1)
+                return
+            }
+            var req = URLRequest(url:url, cachePolicy:.reloadIgnoringLocalCacheData, timeoutInterval:45)
             req.setValue("Bearer " + (self.apiKey ?? ""), forHTTPHeaderField:"Authorization")
-            req.timeoutInterval = 45
+            req.setValue("CloudLocal-Filen-Diagnostic/1.0", forHTTPHeaderField:"User-Agent")
+            req.setValue("application/octet-stream", forHTTPHeaderField:"Accept")
 
             URLSession.shared.dataTask(with:req) { data, response, networkError in
                 var failure: String?
