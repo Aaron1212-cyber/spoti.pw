@@ -606,6 +606,9 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         } else if (status.state == SGCLDownloadDone) {
             cell.detailLabel.text = [SGCLDownloadManager.shared canRemoveDownloadedItem:item] ? @"In Spotify Local Files · auto-removes after 5 days" : @"Available in Spotify Local Files";
             cell.accessoryType = UITableViewCellAccessoryCheckmark;
+        } else if (status.state == SGCLDownloadFailed) {
+            cell.detailLabel.text = status.message.length ? [NSString stringWithFormat:@"Download failed · %@", status.message] : @"Download failed · Tap to retry";
+            cell.detailLabel.textColor = UIColor.systemRedColor;
         } else {
             cell.detailLabel.text = item.size > 0 ? [NSByteCountFormatter stringFromByteCount:item.size countStyle:NSByteCountFormatterCountStyleFile] : @"Audio file";
         }
