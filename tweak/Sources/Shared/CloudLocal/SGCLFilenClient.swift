@@ -328,7 +328,9 @@ import Security
         var keyData = Data(key.utf8)
         var ivData = Data(key.utf8.prefix(16))
         if openssl {
-            if firstText.hasPrefix("U2FsdGVk") || firstBase64.hasPrefix("U2FsdGVk") {
+            // Only decode when the chunk itself is ASCII base64. Binary OpenSSL
+            // payloads begin with the literal "Salted__" header and must stay binary.
+            if firstText.hasPrefix("U2FsdGVk") {
                 if let decoded = Data(base64Encoded: encrypted) { data = decoded }
             }
             guard data.count >= 16 else {
