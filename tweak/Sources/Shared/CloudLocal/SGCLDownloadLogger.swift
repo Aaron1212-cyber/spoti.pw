@@ -16,11 +16,12 @@ public final class SGCLDownloadLogger: NSObject {
                            httpStatus: Int, bytes: Int64, message: String?) {
         queue.async {
             do {
-                let support = try FileManager.default.url(for: .applicationSupportDirectory,
-                                                          in: .userDomainMask, appropriateFor: nil, create: true)
-                let directory = support.appendingPathComponent("CloudLocal/Logs", isDirectory: true)
+                let documents = try FileManager.default.url(for: .documentDirectory,
+                                                             in: .userDomainMask, appropriateFor: nil, create: true)
+                let directory = documents.appendingPathComponent("CloudLocal/Logs", isDirectory: true)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let file = directory.appendingPathComponent("downloads.jsonl")
+                NSLog("[CloudLocal][DownloadLogger] Writing download diagnostics to %@", file.path)
                 var record: [String: Any] = [
                     "timestamp": dateFormatter.string(from: Date()),
                     "event": event,
