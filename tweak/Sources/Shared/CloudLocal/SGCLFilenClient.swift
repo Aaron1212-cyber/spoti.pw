@@ -297,8 +297,70 @@ import Security
         }
     }
 
+    private func legacyEVPKeyAndIV(password: Data, salt: Data) -> (key: Data, iv: Data) {
+        // OpenSSL EVP_BytesToKey (MD5, one iteration), used by Filen's legacy v1/v1.5 files.
+        var material = Data()
+        var previous = Data()
+        while material.count < 48 {
+            var input = previous
+            input.append(password)
+            input.append(salt)
+            var digest = [UInt8](repeating: 0, count: Int(CC_MD5_DIGEST_LENGTH))
+            input.withUnsafeBytes { bytes in
+                _ = CC_MD5(bytes.baseAddress, CC_LONG(input.count), &digest)
+            }
+            previous = Data(digest)
+            material.append(previous)
+        }
+        return (material.prefix(32), material.dropFirst(32).prefix(16))
+    }
+
+    private func decryptLegacyCBC(_ encrypted: Data, key: String) throws -> Data {
+        guard !key.isEmpty else {
+            throw NSError(domain:"SGCLFilen", code:16, userInfo:[NSLocalizedDescriptionKey:"Missing legacy Filen file key"])
+        }
+        let first = Data(encrypted.prefix(16))
+        let firstText = String(data:first, encoding:.utf8) ?? ""
+        let firstBase64 = first.base64EncodedString()
+        let openssl = firstText.hasPrefix("Salted__") || firstText.hasPrefix("U2FsdGVk") ||
+            firstBase64.hasPrefix("Salted_") || firstBase64.hasPrefix("U2FsdGVk")
+        var data = encrypted
+        var keyData = Data(key.utf8)
+        var ivData = Data(key.utf8.prefix(16))
+        if openssl {
+            if firstText.hasPrefix("U2FsdGVk") || firstBase64.hasPrefix("U2FsdGVk") {
+                if let decoded = Data(base64Encoded: encrypted) { data = decoded }
+            }
+            guard data.count >= 16 else {
+                throw NSError(domain:"SGCLFilen", code:17, userInfo:[NSLocalizedDescriptionKey:"Invalid legacy Filen encrypted chunk"])
+            }
+            let derived = legacyEVPKeyAndIV(password:Data(key.utf8), salt:Data(data[8..<16]))
+            keyData = derived.key
+            ivData = derived.iv
+            data = Data(data.dropFirst(16))
+        }
+        guard keyData.count == 32, ivData.count == 16 else {
+            throw NSError(domain:"SGCLFilen", code:18, userInfo:[NSLocalizedDescriptionKey:"Invalid legacy Filen AES-CBC key or IV"])
+        }
+        var output = [UInt8](repeating:0, count:data.count + kCCBlockSizeAES128)
+        var moved: size_t = 0
+        let status = keyData.withUnsafeBytes { keyBytes in
+            ivData.withUnsafeBytes { ivBytes in
+                data.withUnsafeBytes { inputBytes in
+                    CCCrypt(CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
+                        keyBytes.baseAddress, keyData.count, ivBytes.baseAddress,
+                        inputBytes.baseAddress, data.count, &output, output.count, &moved)
+                }
+            }
+        }
+        guard status == kCCSuccess else {
+            throw NSError(domain:"SGCLFilen", code:Int(status), userInfo:[NSLocalizedDescriptionKey:"Legacy Filen AES-CBC decryption failed"])
+        }
+        return Data(output.prefix(moved))
+    }
+
     public func download(_ item: SGCLFilenItem, completion: @escaping (URL?, NSError?) -> Void) {
-        guard signedIn, (item.encryptionVersion == 2 || item.encryptionVersion == 3), !item.isFolder, item.chunks > 0, !item.bucket.isEmpty,
+        guard signedIn, [1, 2, 3].contains(item.encryptionVersion), !item.isFolder, item.chunks > 0, !item.bucket.isEmpty,
               !item.region.isEmpty, !item.fileKey.isEmpty else {
             completion(nil,NSError(domain:"SGCLFilen", code:10, userInfo:[NSLocalizedDescriptionKey:"Filen file metadata is incomplete"]))
             return
@@ -329,6 +391,12 @@ import Security
                         userInfo:[NSLocalizedDescriptionKey:"Filen chunk download failed"])); return
                 }
                 do {
+                    if item.encryptionVersion == 1 {
+                        let clear = try self.decryptLegacyCBC(data, key:item.fileKey)
+                        try handle.write(contentsOf:clear)
+                        fetch(index+1)
+                        return
+                    }
                     let keyData: Data
                     let nonceData: Data
                     if item.encryptionVersion == 2 {
