@@ -340,7 +340,7 @@ static NSString *SGCLSafeName(NSString *name) {
 
 - (void)startAttempt:(SGCLDriveItem *)item {
     self.attempts[item.identifier] = @(self.attempts[item.identifier].intValue + 1);
-    [SGCLDownloadLogger log:@"download_started" provider:([item isKindOfClass:SGCLFilenItem.class] ? @"Filen" : @"Drive")
+    [SGCLDownloadLogger logWithEvent:@"download_started" provider:([item isKindOfClass:SGCLFilenItem.class] ? @"Filen" : @"Drive")
         itemID:item.identifier filename:item.name attempt:self.attempts[item.identifier].intValue
         chunk:0 chunkCount:([item isKindOfClass:SGCLFilenItem.class] ? ((SGCLFilenItem *)item).chunks : 0)
         host:nil httpStatus:0 bytes:0 message:nil];
