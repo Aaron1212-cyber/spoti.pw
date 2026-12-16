@@ -111,10 +111,8 @@ def login(email: str, password: str, two_factor: str) -> tuple[str, list[str]]:
     if not token:
         raise RuntimeError("Login response did not contain apiKey.")
     # Mirror CloudLocal: submit an encrypted master key, then decrypt the returned key list.
-    nonce = b"".join(os.urandom(1) for _ in range(12))
-    nonce_text = base64.urlsafe_b64encode(nonce).decode()[:12]
-    # Filen v2 metadata nonce is 12 printable ASCII characters.
-    nonce = nonce_text.encode()
+    alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    nonce = "".join(__import__("secrets").choice(alphabet) for _ in range(12)).encode()
     sealed = AESGCM(transformed_key(master)).encrypt(nonce, master.encode(), None)
     encrypted_master = "002" + nonce.decode() + base64.b64encode(sealed).decode()
     key_data = api("user/masterKeys", token, {"masterKeys": encrypted_master})
