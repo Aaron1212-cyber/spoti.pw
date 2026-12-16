@@ -380,6 +380,7 @@ import Security
 
         let hosts = ["egest.filen.io","egest.filen.net","egest.filen-1.net","egest.filen-2.net","egest.filen-3.net","egest.filen-4.net","egest.filen-5.net","egest.filen-6.net"]
         var totalBytes: Int64 = 0
+        var lastHostFailure = "No host returned a valid chunk."
 
         func abort(_ error: NSError) {
             try? handle.close()
@@ -408,7 +409,7 @@ import Security
 
             if hostIndex >= hosts.count {
                 abort(NSError(domain:"SGCLFilen", code:12, userInfo:[
-                    NSLocalizedDescriptionKey:"Filen chunk \(chunkIndex + 1)/\(item.chunks) failed on all \(hosts.count) download hosts."
+                    NSLocalizedDescriptionKey:"Filen chunk \(chunkIndex + 1)/\(item.chunks) failed on all \(hosts.count) download hosts. Last error: \(lastHostFailure)"
                 ]))
                 return
             }
@@ -434,6 +435,7 @@ import Security
                 }
 
                 if let failure {
+                    lastHostFailure = failure
                     NSLog("[CloudLocal][Filen] Chunk %ld/%ld host %ld/%ld failed: %@", chunkIndex + 1, item.chunks, hostIndex + 1, hosts.count, failure)
                     fetch(chunkIndex, hostIndex + 1)
                     return
@@ -478,6 +480,7 @@ import Security
                     NSLog("[CloudLocal][Filen] Downloaded and decrypted chunk %ld/%ld via %@", chunkIndex + 1, item.chunks, host)
                     fetch(chunkIndex + 1, 0)
                 } catch {
+                    lastHostFailure = "\(host): chunk validation/decryption failed: \(error.localizedDescription)"
                     NSLog("[CloudLocal][Filen] Chunk %ld/%ld from %@ failed validation/decryption: %@", chunkIndex + 1, item.chunks, host, error.localizedDescription)
                     fetch(chunkIndex, hostIndex + 1)
                 }
