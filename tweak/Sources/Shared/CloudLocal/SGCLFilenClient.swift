@@ -436,6 +436,10 @@ import Security
 
                 if let failure {
                     lastHostFailure = failure
+                    SGCLDownloadLogger.log("chunk_host_failed", provider:"Filen", itemID:item.identifier,
+                        filename:item.name, attempt:1, chunk:chunkIndex + 1, chunkCount:item.chunks,
+                        host:host, httpStatus:(response as? HTTPURLResponse)?.statusCode ?? 0,
+                        bytes:Int64(data?.count ?? 0), message:failure)
                     NSLog("[CloudLocal][Filen] Chunk %ld/%ld host %ld/%ld failed: %@", chunkIndex + 1, item.chunks, hostIndex + 1, hosts.count, failure)
                     fetch(chunkIndex, hostIndex + 1)
                     return
@@ -477,10 +481,16 @@ import Security
 
                     try handle.write(contentsOf:clear)
                     totalBytes += Int64(clear.count)
+                    SGCLDownloadLogger.log("chunk_decrypted", provider:"Filen", itemID:item.identifier,
+                        filename:item.name, attempt:1, chunk:chunkIndex + 1, chunkCount:item.chunks,
+                        host:host, httpStatus:200, bytes:Int64(clear.count), message:nil)
                     NSLog("[CloudLocal][Filen] Downloaded and decrypted chunk %ld/%ld via %@", chunkIndex + 1, item.chunks, host)
                     fetch(chunkIndex + 1, 0)
                 } catch {
                     lastHostFailure = "\(host): chunk validation/decryption failed: \(error.localizedDescription)"
+                    SGCLDownloadLogger.log("chunk_decryption_failed", provider:"Filen", itemID:item.identifier,
+                        filename:item.name, attempt:1, chunk:chunkIndex + 1, chunkCount:item.chunks,
+                        host:host, httpStatus:200, bytes:Int64(data?.count ?? 0), message:error.localizedDescription)
                     NSLog("[CloudLocal][Filen] Chunk %ld/%ld from %@ failed validation/decryption: %@", chunkIndex + 1, item.chunks, host, error.localizedDescription)
                     fetch(chunkIndex, hostIndex + 1)
                 }
