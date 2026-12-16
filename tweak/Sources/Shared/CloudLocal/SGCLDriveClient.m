@@ -358,7 +358,7 @@ static NSString *SGCLSHA256Base64URL(NSString *input) {
                                 return;
                             }
                             [markdown writeToURL:textURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
-                            @{@"fileID":fileID, @"modifiedTime":modified}.writeToURL(metaURL, atomically:YES);
+                            [[NSDictionary dictionaryWithObjectsAndKeys:fileID, @"fileID", modified, @"modifiedTime", nil] writeToURL:metaURL atomically:YES];
                             completion(markdown, nil);
                         });
                     }] resume];

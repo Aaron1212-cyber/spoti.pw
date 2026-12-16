@@ -7,6 +7,7 @@
 #import "spotifyglass-Swift.h"
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
+#import <math.h>
 
 @interface SGCLHistoryViewController : UIViewController
 @property(nonatomic, copy) NSString *historyMarkdown;
@@ -24,8 +25,9 @@
     text.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     NSError *markdownError = nil;
     if (@available(iOS 15.0, *)) {
-        NSAttributedString *formatted = [[NSAttributedString alloc] initWithMarkdownString:self.historyMarkdown ?: @""
-            options:[[NSAttributedString MarkdownParsingOptions alloc] init] baseURL:nil error:&markdownError];
+        NSAttributedStringMarkdownParsingOptions options = {};
+        NSAttributedString *formatted = [[NSAttributedString alloc] initWithMarkdown:self.historyMarkdown ?: @""
+            options:options baseURL:nil error:&markdownError];
         if (formatted) text.attributedText = formatted;
         else text.text = self.historyMarkdown ?: @"No album history was found.";
     } else {
@@ -608,6 +610,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     static NSString *reuse = @"CloudLocalDriveItem";
     SGCLDriveCell *cell = [tableView dequeueReusableCellWithIdentifier:reuse];
     if (!cell) cell = [[SGCLDriveCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:reuse];
+    cell.infoButton.hidden = YES;
     if (self.showingAlbums) {
         NSString *album = self.albumFolderNames[indexPath.row];
         NSUInteger count = [self.albumTrackCounts[album] unsignedIntegerValue];
