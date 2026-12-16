@@ -583,6 +583,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     }
     SGCLDriveItem *item = [self itemAtIndexPath:indexPath];
     if (!item) return cell;
+    cell.detailLabel.textColor = UIColor.secondaryLabelColor;
     cell.representedIdentifier = item.identifier;
     NSArray<SGCLDriveItem *> *variants = self.variantsByIdentifier[item.identifier];
     cell.nameLabel.text = variants.count > 1 ? [item.name stringByDeletingPathExtension] : (item.name ?: @"Untitled");
