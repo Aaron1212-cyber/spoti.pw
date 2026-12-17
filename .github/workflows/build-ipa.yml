@@ -2,11 +2,20 @@
 name: Build CloudLocal diagnostic IPA
 
 on:
+  push:
+    branches:
+      - feature/cloudlocal-filen-storage
+    paths:
+      - .github/workflows/build-ipa.yml
+      - tweak/**
+      - scripts/**
+      - version.txt
   workflow_dispatch:
     inputs:
       ipa_url:
         description: "Direct link to a decrypted Spotify 9.1.78 IPA"
-        required: true
+        required: false
+        default: "https://dn711107.ca.archive.org/0/items/com.spotify.client_9.1.78_und3fined_202609/com.spotify.client_9.1.78_und3fined.ipa"
         type: string
 
       upload_method:
@@ -21,6 +30,11 @@ on:
 
 permissions:
   contents: read
+
+# Keep only the newest full IPA build for this branch.
+concurrency:
+  group: cloudlocal-ipa-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   THEOS: ${{ github.workspace }}/theos
@@ -104,7 +118,7 @@ jobs:
       # 7. Download Spotify IPA
       - name: Download Spotify IPA
         env:
-          IPA_URL: ${{ inputs.ipa_url }}
+          IPA_URL: ${{ inputs.ipa_url || 'https://dn711107.ca.archive.org/0/items/com.spotify.client_9.1.78_und3fined_202609/com.spotify.client_9.1.78_und3fined.ipa' }}
         shell: bash
         run: |
           set -euo pipefail

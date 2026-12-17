@@ -1,0 +1,82 @@
+name: CloudLocal Filen compile check
+
+on:
+  push:
+    branches:
+      - feature/cloudlocal-filen-storage
+  pull_request:
+    branches:
+      - feature/cloudlocal-redesigned-library
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudlocal-filen-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  THEOS: ${{ github.workspace }}/theos
+
+jobs:
+  compile:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v5
+
+      - name: Checkout Theos
+        uses: actions/checkout@v5
+        with:
+          repository: theos/theos
+          path: theos
+          submodules: recursive
+
+      - name: Select latest stable Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          brew install make dpkg ldid cmake
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+
+      - name: Verify toolchain
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          gmake --version | head -1
+          swift --version
+
+      # The real flag table is generated from the user's Spotify IPA by scripts/pipeline.sh.
+      # This standalone compile check intentionally has no IPA, so provide an empty compile-only
+      # table when the generated file is absent. The actual IPA build still extracts the full table.
+      - name: Prepare compile-only flag table
+        run: |
+          set -euo pipefail
+          FLAGS="tweak/Sources/Shared/Flags/SGFlagList.m"
+          if [[ ! -f "$FLAGS" ]]; then
+            cat > "$FLAGS" <<'EOF'
+          // Compile-check placeholder only. The real IPA pipeline generates the Spotify flag table.
+          #import "Flags.h"
+          const SGFlagDef SGFlagTable[] = {{0, SGFlagUnknown, 0, 0, 0}};
+          const NSUInteger SGFlagCount = 0;
+          EOF
+          fi
+
+      - name: Compile and package tweak
+        run: |
+          set -euo pipefail
+          gmake -C tweak package FINALPACKAGE=1
+
+      - name: Upload compile-check package
+        uses: actions/upload-artifact@v5
+        with:
+          name: cloudlocal-filen-compile-check-only
+          path: tweak/packages/*.deb
+          if-no-files-found: error
+          retention-days: 7

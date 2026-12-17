@@ -2,6 +2,7 @@
 #import "SGCLConfig.h"
 #import "SGCLAlbums.h"
 #import "SGCLAudioConverter.h"
+#import "spotifyglass-Swift.h"
 #import <math.h>
 #import <UIKit/UIKit.h>
 
@@ -339,7 +340,98 @@ static NSString *SGCLSafeName(NSString *name) {
 
 - (void)startAttempt:(SGCLDriveItem *)item {
     self.attempts[item.identifier] = @(self.attempts[item.identifier].intValue + 1);
+    [SGCLDownloadLogger log:@"download_started" provider:([item isKindOfClass:SGCLFilenItem.class] ? @"Filen" : @"Drive")
+        itemID:item.identifier filename:item.name attempt:self.attempts[item.identifier].intValue
+        chunk:0 chunkCount:([item isKindOfClass:SGCLFilenItem.class] ? ((SGCLFilenItem *)item).chunks : 0)
+        host:nil httpStatus:0 bytes:0 message:nil];
     [self setState:SGCLDownloadRunning progress:0 message:nil item:item];
+    if ([item isKindOfClass:SGCLFilenItem.class]) {
+        [[SGCLFilenClient shared] download:(SGCLFilenItem *)item completion:^(NSURL *location, NSError *error) {
+            if (error || !location) {
+                [SGCLDownloadLogger log:@"download_failed" provider:@"Filen" itemID:item.identifier filename:item.name
+                    attempt:self.attempts[item.identifier].intValue chunk:0 chunkCount:((SGCLFilenItem *)item).chunks
+                    host:nil httpStatus:error.code bytes:0 message:error.localizedDescription ?: @"Filen download failed."];
+                [self failOrRetry:item message:error.localizedDescription ?: @"Filen download failed." retryable:(error.code == 408 || error.code == 429 || error.code >= 500)];
+                return;
+            }
+            NSURL *destDir = [self downloadDirectoryForItem:item];
+            NSError *directoryError = nil;
+            if (![NSFileManager.defaultManager createDirectoryAtURL:destDir withIntermediateDirectories:YES attributes:nil error:&directoryError]) {
+                [NSFileManager.defaultManager removeItemAtURL:location error:nil];
+                [self setState:SGCLDownloadFailed progress:0 message:directoryError.localizedDescription ?: @"Could not create CloudLocal storage directory." item:item];
+                return;
+            }
+            BOOL isFilenFLAC = [item.name.pathExtension.lowercaseString isEqualToString:@"flac"] || [item.mimeType.lowercaseString containsString:@"flac"];
+            if (isFilenFLAC) {
+                NSString *baseName = [SGCLSafeName(item.name) stringByDeletingPathExtension];
+                NSURL *destination = [destDir URLByAppendingPathComponent:[baseName stringByAppendingPathExtension:@"mp3"]];
+                if ([NSFileManager.defaultManager fileExistsAtPath:destination.path]) {
+                    [NSFileManager.defaultManager removeItemAtURL:location error:nil];
+                    [self setState:SGCLDownloadFailed progress:0 message:@"An MP3 with this name already exists. Nothing was overwritten." item:item];
+                    return;
+                }
+                NSURL *cache = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
+                NSURL *conversionDir = [cache URLByAppendingPathComponent:@"CloudLocalConversion" isDirectory:YES];
+                NSError *stageError = nil;
+                [NSFileManager.defaultManager createDirectoryAtURL:conversionDir withIntermediateDirectories:YES attributes:nil error:&stageError];
+                NSURL *source = [conversionDir URLByAppendingPathComponent:[[NSUUID UUID].UUIDString stringByAppendingPathExtension:@"flac"]];
+                if (!stageError) [NSFileManager.defaultManager moveItemAtURL:location toURL:source error:&stageError];
+                if (stageError) {
+                    [NSFileManager.defaultManager removeItemAtURL:location error:nil];
+                    [self setState:SGCLDownloadFailed progress:0 message:stageError.localizedDescription item:item];
+                    return;
+                }
+                [self setState:SGCLDownloadRunning progress:-1 message:@"Converting Filen FLAC to MP3…" item:item];
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                    NSError *conversionError = nil;
+                    BOOL converted = SGCLConvertFLACToMP3(source, destination, &conversionError);
+                    [NSFileManager.defaultManager removeItemAtURL:source error:nil];
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (!converted) {
+                            [self setState:SGCLDownloadFailed progress:0 message:conversionError.localizedDescription ?: @"FLAC to MP3 conversion failed." item:item];
+                            return;
+                        }
+                        NSMutableDictionary *managed = [self managedDownloads];
+                        managed[item.identifier] = @{
+                            @"filename":destination.lastPathComponent,
+                            @"name":destination.lastPathComponent,
+                            @"mimeType":@"audio/mpeg",
+                            @"downloadedAt":@(NSDate.date.timeIntervalSince1970)
+                        };
+                        [NSUserDefaults.standardUserDefaults setObject:managed forKey:kSGCLManagedDownloadsKey];
+                        [self setState:SGCLDownloadDone progress:1 message:@"Converted to MP3 and saved to Local Files." item:item];
+                    });
+                });
+                return;
+            }
+            NSString *filename = SGCLSafeName(item.name);
+            NSURL *destination = [destDir URLByAppendingPathComponent:filename];
+            if ([NSFileManager.defaultManager fileExistsAtPath:destination.path]) {
+                [NSFileManager.defaultManager removeItemAtURL:location error:nil];
+                [self setState:SGCLDownloadFailed progress:0 message:@"A file with this name already exists. Nothing was overwritten." item:item];
+                return;
+            }
+            NSError *moveError = nil;
+            if (![NSFileManager.defaultManager moveItemAtURL:location toURL:destination error:&moveError]) {
+                [NSFileManager.defaultManager removeItemAtURL:location error:nil];
+                [self setState:SGCLDownloadFailed progress:0 message:moveError.localizedDescription ?: @"Could not save decrypted Filen audio." item:item];
+                return;
+            }
+            NSMutableDictionary *managed = [self managedDownloads];
+            managed[item.identifier] = @{
+                @"filename":destination.lastPathComponent,
+                @"name":destination.lastPathComponent,
+                @"mimeType":item.mimeType ?: @"audio/*",
+                @"downloadedAt":@(NSDate.date.timeIntervalSince1970)
+            };
+            [NSUserDefaults.standardUserDefaults setObject:managed forKey:kSGCLManagedDownloadsKey];
+            [SGCLDownloadLogger log:@"download_saved" provider:@"Filen" itemID:item.identifier filename:destination.lastPathComponent
+                attempt:self.attempts[item.identifier].intValue chunk:((SGCLFilenItem *)item).chunks
+                chunkCount:((SGCLFilenItem *)item).chunks host:nil httpStatus:200 bytes:item.size message:destination.path];
+            [self setState:SGCLDownloadDone progress:1 message:@"Downloaded and decrypted from Filen." item:item];
+        }];
+        return;
+    }
     NSURLComponents *c = [NSURLComponents componentsWithString:
         [@"https://www.googleapis.com/drive/v3/files/" stringByAppendingString:(item.targetIdentifier.length ? item.targetIdentifier : item.identifier)]];
     c.queryItems = @[[NSURLQueryItem queryItemWithName:@"alt" value:@"media"], [NSURLQueryItem queryItemWithName:@"supportsAllDrives" value:@"true"]];

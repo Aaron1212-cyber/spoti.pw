@@ -469,7 +469,9 @@ static void readLatency(void) {
 }
 
 static void updateListening(void) {
-    BOOL listening = atomic_load(&sg_enabled) && atomic_load(&sg_active);
+    // Spotify's background-audio session keeps its output render callback alive while music plays.
+    // Keep analyzing that output regardless of foreground state, but respect Low Power Mode.
+    BOOL listening = atomic_load(&sg_enabled) && !NSProcessInfo.processInfo.isLowPowerModeEnabled;
     if (atomic_exchange(&sg_listening, listening) == listening) return;
     if (listening) {
         atomic_fetch_add(&sg_generation, 1);
@@ -518,14 +520,12 @@ void SGMusicHapticsSettingsChanged(void) {
     readSettings();
     atomic_store(&sg_enabled, SGFlag(SGKeyMusicHaptics, NO));
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-    [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-        atomic_store(&sg_active, true);
+    // Foreground/background changes do not disable music haptics. Spotify's audio background mode
+    // continues delivering render callbacks while playback is active. Low Power Mode is the opt-out.
+    [center addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         updateListening();
     }];
-    [center addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-        atomic_store(&sg_active, false);
-        updateListening();
-    }];
+    updateListening();
     [center addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         if (atomic_load(&sg_listening)) readLatency();
     }];

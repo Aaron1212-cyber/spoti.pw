@@ -12,6 +12,7 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Player.h"
+#import "Shared/LockScreenArtwork/LockScreenArtwork.h"
 
 static const CGFloat kPausedScale = 0.84, kPausedScaleReduceMotion = 0.92;
 // The bar's 40pt cover lives in a tilt view of its own; the player's is 354.
@@ -59,7 +60,14 @@ static void fillMissingPlayerArtwork(UIView *cover) {
     NSString *artworkTrack = nil, *identity = nil;
     UIImage *artwork = SGRNowPlayingArtwork(&artworkTrack, &identity);
     NSString *playingTrack = SGURIString(SGPlayerState().track.URI);
-    if (!artwork || !identity.length || ![artworkTrack isEqualToString:playingTrack]) return;
+    if (!artwork || !identity.length || ![artworkTrack isEqualToString:playingTrack]) {
+        // Local Files can expose its embedded cover to MediaPlayer without populating Spotify's
+        // hidden bar image view. Reuse that same still for the in-app player.
+        artwork = SGCurrentNowPlayingArtworkImage();
+        if (!artwork) return;
+        artworkTrack = playingTrack;
+        identity = [NSString stringWithFormat:@"now-playing:%@:%p", playingTrack ?: @"unknown", artwork.CGImage];
+    }
     NSString *shownIdentity = objc_getAssociatedObject(imageView, &kArtworkIdentityKey);
     BOOL newPicture = ![shownIdentity isEqualToString:identity];
     BOOL betterResolution = artwork.size.width > imageView.image.size.width + 1;

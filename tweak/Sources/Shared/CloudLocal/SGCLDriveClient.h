@@ -26,4 +26,6 @@ enum { SGCLErrorSignedOut = 1, SGCLErrorAPI = 2, SGCLErrorCancelled = 3 };
 // An authorised request; refreshes an expired token first. Used by the download manager.
 - (void)authorizedRequestForURL:(NSURL *)url completion:(void (^)(NSMutableURLRequest *request, NSError *error))completion;
 - (void)invalidateAccessToken;
+// Fetches history.md (or legacy history.txt) from a Drive album folder and caches it until Drive's modifiedTime changes.
+- (void)loadHistoryForFolder:(NSString *)folderID completion:(void (^)(NSString *markdown, NSError *error))completion;
 @end

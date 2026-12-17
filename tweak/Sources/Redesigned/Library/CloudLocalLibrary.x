@@ -4,14 +4,55 @@
 #import "Shared/CloudLocal/SGCLDriveClient.h"
 #import "Shared/CloudLocal/SGCLDownloadManager.h"
 #import "Shared/CloudLocal/SGCLAlbums.h"
+#import "spotifyglass-Swift.h"
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
+#import <math.h>
+
+@interface SGCLHistoryViewController : UIViewController
+@property(nonatomic, copy) NSString *historyMarkdown;
+@end
+@implementation SGCLHistoryViewController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.title = @"Album Information";
+    UITextView *text = [UITextView new];
+    text.translatesAutoresizingMaskIntoConstraints = NO;
+    text.editable = NO;
+    text.selectable = YES;
+    text.backgroundColor = UIColor.clearColor;
+    text.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    NSError *markdownError = nil;
+    if (@available(iOS 15.0, *)) {
+        NSAttributedStringMarkdownParsingOptions *options = [[NSAttributedStringMarkdownParsingOptions alloc] init];
+        NSAttributedString *formatted = [[NSAttributedString alloc] initWithMarkdownString:self.historyMarkdown ?: @""
+            options:options baseURL:nil error:&markdownError];
+        if (formatted) text.attributedText = formatted;
+        else text.text = self.historyMarkdown ?: @"No album history was found.";
+    } else {
+        text.text = self.historyMarkdown ?: @"No album history was found.";
+    }
+    [self.view addSubview:text];
+    [NSLayoutConstraint activateConstraints:@[
+        [text.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:18],
+        [text.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-18],
+        [text.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:12],
+        [text.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-12]
+    ]];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+        target:self action:@selector(close)];
+}
+- (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
+@end
 
 @interface SGCLDriveCell : UITableViewCell
 @property(nonatomic, strong) UIImageView *coverView;
 @property(nonatomic, strong) UILabel *nameLabel;
 @property(nonatomic, strong) UILabel *detailLabel;
 @property(nonatomic, copy) NSString *representedIdentifier;
+@property(nonatomic, copy) NSString *representedFolderID;
+@property(nonatomic, strong) UIButton *infoButton;
 @end
 @implementation SGCLDriveCell
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
@@ -29,13 +70,19 @@
         _detailLabel = [UILabel new]; _detailLabel.translatesAutoresizingMaskIntoConstraints = NO;
         _detailLabel.font = [UIFont systemFontOfSize:13]; _detailLabel.textColor = UIColor.secondaryLabelColor;
         _detailLabel.numberOfLines = 1; _detailLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-        [self.contentView addSubview:_coverView]; [self.contentView addSubview:_nameLabel]; [self.contentView addSubview:_detailLabel];
+        _infoButton = [UIButton buttonWithType:UIButtonTypeInfoLight];
+        _infoButton.translatesAutoresizingMaskIntoConstraints = NO;
+        _infoButton.hidden = YES;
+        [self.contentView addSubview:_coverView]; [self.contentView addSubview:_nameLabel]; [self.contentView addSubview:_detailLabel]; [self.contentView addSubview:_infoButton];
         [NSLayoutConstraint activateConstraints:@[
             [_coverView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:12],
             [_coverView.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
             [_coverView.widthAnchor constraintEqualToConstant:56], [_coverView.heightAnchor constraintEqualToConstant:56],
             [_nameLabel.leadingAnchor constraintEqualToAnchor:_coverView.trailingAnchor constant:12],
-            [_nameLabel.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-12],
+            [_nameLabel.trailingAnchor constraintEqualToAnchor:self.infoButton.leadingAnchor constant:-8],
+            [_infoButton.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-12],
+            [_infoButton.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+            [_infoButton.widthAnchor constraintEqualToConstant:30], [_infoButton.heightAnchor constraintEqualToConstant:30],
             [_nameLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:7],
             [_nameLabel.heightAnchor constraintLessThanOrEqualToConstant:40],
             [_detailLabel.leadingAnchor constraintEqualToAnchor:_nameLabel.leadingAnchor],
@@ -74,7 +121,9 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 @property(nonatomic) NSUInteger searchGeneration;
 @property(nonatomic) BOOL showingDownloads;
 @property(nonatomic) BOOL showingAlbums;
+@property(nonatomic) BOOL usingFilen;
 @property(nonatomic, copy) NSString *selectedAlbum;
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSArray<SGCLDriveItem *> *> *albumDownloadItemsByName;
 @end
 
 @implementation SGCLBrowserController
@@ -89,6 +138,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         _albumTrackCounts = @{};
         _driveAlbumFolders = @[];
         _driveAlbumFoldersByName = @{};
+        _albumDownloadItemsByName = [NSMutableDictionary dictionary];
         _folderName = @"My Drive";
     }
     return self;
@@ -98,13 +148,14 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     self.title = self.folderName ?: @"Google Drive";
+    [SGCLFilenClient.shared restoreSession];
     [self updateNavigationButton];
     self.search = [[UISearchBar alloc] initWithFrame:CGRectZero];
     self.search.placeholder = @"Search Drive files and folders";
     self.search.showsCancelButton = NO;
     self.search.delegate = self;
     self.search.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    self.modeControl = [[UISegmentedControl alloc] initWithItems:@[@"Drive", @"Downloaded", @"Albums"]];
+    self.modeControl = [[UISegmentedControl alloc] initWithItems:@[@"Drive", @"Downloaded", @"Albums", @"Filen"]];
     self.modeControl.selectedSegmentIndex = 0;
     [self.modeControl addTarget:self action:@selector(modeChanged:) forControlEvents:UIControlEventValueChanged];
     self.table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
@@ -153,10 +204,10 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     [self.table reloadData];
     [self.spinner stopAnimating];
     self.navigationItem.titleView = nil;
-    self.title = @"Google Drive";
+    self.title = self.usingFilen ? @"Filen" : @"Google Drive";
     self.table.backgroundView = nil;
     UILabel *label = [UILabel new];
-    label.text = @"Sign in to browse your Google Drive.";
+    label.text = self.usingFilen ? @"Sign in to browse your Filen storage." : @"Sign in to browse your Google Drive.";
     label.textColor = UIColor.secondaryLabelColor;
     label.textAlignment = NSTextAlignmentCenter;
     label.numberOfLines = 0;
@@ -164,6 +215,11 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 }
 
 - (void)authAction {
+    if (self.usingFilen) {
+        if (SGCLFilenClient.shared.signedIn) { [SGCLFilenClient.shared signOut]; [self updateNavigationButton]; [self loadItems]; }
+        else [self signInFilen];
+        return;
+    }
     if (SGCLDriveClient.shared.signedIn) {
         [SGCLDriveClient.shared signOut];
         [self updateNavigationButton];
@@ -172,6 +228,23 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         return;
     }
     [self signIn];
+}
+
+- (void)signInFilen {
+    UIAlertController *prompt = [UIAlertController alertControllerWithTitle:@"Sign in to Filen" message:@"Your password is used locally to derive Filen encryption keys. It is not stored; the API token and master keys are kept in the iOS Keychain." preferredStyle:UIAlertControllerStyleAlert];
+    [prompt addTextFieldWithConfigurationHandler:^(UITextField *field) { field.placeholder = @"Email"; field.keyboardType = UIKeyboardTypeEmailAddress; field.autocapitalizationType = UITextAutocapitalizationTypeNone; }];
+    [prompt addTextFieldWithConfigurationHandler:^(UITextField *field) { field.placeholder = @"Password"; field.secureTextEntry = YES; }];
+    [prompt addTextFieldWithConfigurationHandler:^(UITextField *field) { field.placeholder = @"2FA code (if enabled)"; field.keyboardType = UIKeyboardTypeNumberPad; }];
+    [prompt addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [prompt addAction:[UIAlertAction actionWithTitle:@"Sign in" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        self.navigationItem.rightBarButtonItem.enabled = NO;
+        [SGCLFilenClient.shared signIn:prompt.textFields[0].text ?: @"" password:prompt.textFields[1].text ?: @"" twoFactorCode:prompt.textFields[2].text ?: @"" completion:^(NSError *error) {
+            self.navigationItem.rightBarButtonItem.enabled = YES; [self updateNavigationButton];
+            if (error) { [self showError:error]; return; }
+            self.folderID = nil; self.folderName = @"Filen"; self.query = nil; self.search.text = @""; [self loadItems];
+        }];
+    }]];
+    [self presentViewController:prompt animated:YES completion:nil];
 }
 
 - (void)signIn {
@@ -185,6 +258,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         self.selectedAlbum = nil;
         self.modeControl.selectedSegmentIndex = 0;
         [self updateNavigationButton];
+        self.usingFilen = NO;
         self.search.placeholder = @"Search Drive files and folders";
         self.folderID = nil;
         self.folderName = @"My Drive";
@@ -205,6 +279,19 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         for (SGCLDriveItem *downloaded in results) if (downloaded.identifier.length) [downloadedIDs addObject:downloaded.identifier];
         [SGCLAlbums.shared pruneKeepingIdentifiers:downloadedIDs];
         if (self.showingAlbums) {
+            if (self.usingFilen) {
+                if (!SGCLFilenClient.shared.signedIn) { self.driveAlbumFolders = @[]; [self showAlbumFolders:results driveFolders:@[]]; return; }
+                [self.spinner startAnimating]; self.navigationItem.titleView = self.spinner;
+                [SGCLFilenClient.shared listRoot:^(NSArray<SGCLDriveItem *> *items, NSError *error) {
+                    if (generation != self.requestGeneration) return;
+                    [self.spinner stopAnimating]; self.navigationItem.titleView = nil;
+                    if (error) { self.driveAlbumFolders = @[]; [self showAlbumFolders:results driveFolders:@[]]; [self showError:error]; return; }
+                    NSMutableArray *folders = [NSMutableArray array];
+                    for (SGCLDriveItem *item in items) if (item.isFolder) [folders addObject:item];
+                    self.driveAlbumFolders = folders; [self showAlbumFolders:results driveFolders:folders];
+                }];
+                return;
+            }
             if (!SGCLDriveClient.shared.signedIn) {
                 self.driveAlbumFolders = @[];
                 [self showAlbumFolders:results driveFolders:@[]];
@@ -243,6 +330,19 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
             }]];
         }
         [self showItems:results emptyMessage:(self.query.length ? @"No downloaded songs match your search." : @"Downloaded songs will appear here.")];
+        return;
+    }
+    if (self.usingFilen) {
+        if (!SGCLFilenClient.shared.signedIn) { [self showSignedOut]; return; }
+        [self.spinner startAnimating]; self.navigationItem.titleView = self.spinner;
+        void (^loaded)(NSArray<SGCLDriveItem *> *, NSError *) = ^(NSArray<SGCLDriveItem *> *items, NSError *error) {
+            if (generation != self.requestGeneration) return;
+            [self.spinner stopAnimating]; self.navigationItem.titleView = nil;
+            if (error) { [self showError:error]; return; }
+            [self showItems:items ?: @[] emptyMessage:@"This Filen folder is empty."];
+        };
+        if (self.folderID.length) [SGCLFilenClient.shared listFolder:self.folderID completion:loaded];
+        else [SGCLFilenClient.shared listRoot:loaded];
         return;
     }
     if (!SGCLDriveClient.shared.signedIn) {
@@ -318,7 +418,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     self.table.backgroundView = nil;
     if (!names.count) {
         UILabel *empty = [UILabel new];
-        empty.text = self.query.length ? @"No albums match your search." : @"No album folders found in Google Drive. Create a folder in Drive or use New Album.";
+        empty.text = self.query.length ? @"No albums match your search." : [NSString stringWithFormat:@"No album folders found in %@. Create a folder in your cloud storage or use New Album.", self.usingFilen ? @"Filen" : @"Google Drive"];
         empty.textColor = UIColor.secondaryLabelColor;
         empty.textAlignment = NSTextAlignmentCenter;
         empty.numberOfLines = 0;
@@ -331,7 +431,8 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"New Album"
             style:UIBarButtonItemStylePlain target:self action:@selector(createAlbumAction)];
     } else {
-        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:(SGCLDriveClient.shared.signedIn ? @"Sign out" : @"Sign in")
+        BOOL signedIn = self.usingFilen ? SGCLFilenClient.shared.signedIn : SGCLDriveClient.shared.signedIn;
+        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:(signedIn ? @"Sign out" : @"Sign in")
             style:UIBarButtonItemStylePlain target:self action:@selector(authAction)];
     }
 }
@@ -426,10 +527,19 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 }
 
 - (void)modeChanged:(UISegmentedControl *)sender {
+    BOOL previousProviderWasFilen = self.usingFilen;
+    if (sender.selectedSegmentIndex == 0) self.usingFilen = NO;
+    else if (sender.selectedSegmentIndex == 3) self.usingFilen = YES;
+    if (previousProviderWasFilen != self.usingFilen) {
+        self.folderID = nil;
+        self.folderName = self.usingFilen ? @"Filen" : @"My Drive";
+        self.query = nil;
+        self.search.text = @"";
+    }
     self.showingDownloads = sender.selectedSegmentIndex == 1;
     self.showingAlbums = sender.selectedSegmentIndex == 2;
     self.selectedAlbum = nil;
-    self.search.placeholder = self.showingAlbums ? @"Search albums" : (self.showingDownloads ? @"Search downloaded songs" : @"Search Drive files and folders");
+    self.search.placeholder = self.showingAlbums ? @"Search albums" : (self.showingDownloads ? @"Search downloaded songs" : (self.usingFilen ? @"Search Filen files and folders" : @"Search Drive files and folders"));
     self.title = self.showingAlbums ? @"Albums" : (self.showingDownloads ? @"Downloaded" : (self.folderName ?: @"My Drive"));
     [self updateNavigationButton];
     [self loadItems];
@@ -500,17 +610,32 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     static NSString *reuse = @"CloudLocalDriveItem";
     SGCLDriveCell *cell = [tableView dequeueReusableCellWithIdentifier:reuse];
     if (!cell) cell = [[SGCLDriveCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:reuse];
+    cell.infoButton.hidden = YES;
     if (self.showingAlbums) {
         NSString *album = self.albumFolderNames[indexPath.row];
         NSUInteger count = [self.albumTrackCounts[album] unsignedIntegerValue];
         SGCLDriveItem *driveFolder = self.driveAlbumFoldersByName[album.lowercaseString];
         cell.representedIdentifier = album;
+        cell.representedFolderID = driveFolder.identifier;
+        cell.infoButton.hidden = !(driveFolder && !self.usingFilen);
+        [cell.infoButton removeTarget:nil action:NULL forControlEvents:UIControlEventTouchUpInside];
+        [cell.infoButton addTarget:self action:@selector(albumInfoTapped:) forControlEvents:UIControlEventTouchUpInside];
         cell.nameLabel.text = album.length ? album : @"No Album";
         BOOL active = [SGCLDownloadManager.shared isAlbumActive:album];
         if (driveFolder) {
-            cell.detailLabel.text = count
-                ? [NSString stringWithFormat:@"%lu downloaded %@ · %@", (unsigned long)count, count == 1 ? @"song" : @"songs", active ? @"Active" : @"Inactive"]
-                : [NSString stringWithFormat:@"Google Drive album · %@", active ? @"tap to download" : @"Inactive · tap to download"];
+            NSArray<SGCLDriveItem *> *batch = self.albumDownloadItemsByName[album.lowercaseString];
+            NSUInteger finished = 0; double fraction = 0;
+            for (SGCLDriveItem *track in batch) {
+                SGCLDownloadStatus *status = [SGCLDownloadManager.shared statusForItem:track];
+                if (status.state == SGCLDownloadDone) { finished++; fraction += 1.0; }
+                else if (status.state == SGCLDownloadRunning && status.progress >= 0) fraction += MIN(1.0, status.progress);
+            }
+            BOOL downloading = batch.count && finished < batch.count;
+            NSInteger percent = batch.count ? (NSInteger)floor((fraction / batch.count) * 100.0) : 0;
+            cell.detailLabel.text = downloading
+                ? [NSString stringWithFormat:@"Downloading · %lu/%lu tracks · %ld%%", (unsigned long)finished, (unsigned long)batch.count, (long)percent]
+                : (count ? [NSString stringWithFormat:@"%lu downloaded %@ · %@", (unsigned long)count, count == 1 ? @"song" : @"songs", active ? @"Active" : @"Inactive"]
+                         : [NSString stringWithFormat:@"%@ album · %@", self.usingFilen ? @"Filen" : @"Google Drive", active ? @"tap to download" : @"Inactive · tap to download"]);
             cell.coverView.image = [UIImage systemImageNamed:@"folder.fill"];
         } else {
             cell.detailLabel.text = [NSString stringWithFormat:@"%lu %@ · %@", (unsigned long)count, count == 1 ? @"song" : @"songs", active ? @"Active in Spotify" : @"Inactive"];
@@ -521,6 +646,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     }
     SGCLDriveItem *item = [self itemAtIndexPath:indexPath];
     if (!item) return cell;
+    cell.detailLabel.textColor = UIColor.secondaryLabelColor;
     cell.representedIdentifier = item.identifier;
     NSArray<SGCLDriveItem *> *variants = self.variantsByIdentifier[item.identifier];
     cell.nameLabel.text = variants.count > 1 ? [item.name stringByDeletingPathExtension] : (item.name ?: @"Untitled");
@@ -544,6 +670,9 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         } else if (status.state == SGCLDownloadDone) {
             cell.detailLabel.text = [SGCLDownloadManager.shared canRemoveDownloadedItem:item] ? @"In Spotify Local Files · auto-removes after 5 days" : @"Available in Spotify Local Files";
             cell.accessoryType = UITableViewCellAccessoryCheckmark;
+        } else if (status.state == SGCLDownloadFailed) {
+            cell.detailLabel.text = status.message.length ? [NSString stringWithFormat:@"Download failed · %@", status.message] : @"Download failed · Tap to retry";
+            cell.detailLabel.textColor = UIColor.systemRedColor;
         } else {
             cell.detailLabel.text = item.size > 0 ? [NSByteCountFormatter stringFromByteCount:item.size countStyle:NSByteCountFormatterCountStyleFile] : @"Audio file";
         }
@@ -551,7 +680,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     UIImage *cached = [SGCLArtworkCache() objectForKey:item.identifier];
     if (cached) {
         cell.coverView.image = cached;
-    } else if (!item.isFolder && item.thumbnailURL.length) {
+    } else if (!item.isFolder && item.thumbnailURL.length && ![item isKindOfClass:SGCLFilenItem.class]) {
         NSURL *url = [NSURL URLWithString:item.thumbnailURL];
         if (url) {
             __weak SGCLDriveCell *weakCell = cell;
@@ -593,7 +722,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         return;
     }
     [visited addObject:folderID];
-    [SGCLDriveClient.shared listFolder:folderID query:nil completion:^(NSArray<SGCLDriveItem *> *items, NSError *error) {
+    void (^received)(NSArray<SGCLDriveItem *> *, NSError *) = ^(NSArray<SGCLDriveItem *> *items, NSError *error) {
         if (error) {
             completion(nil, error);
             return;
@@ -624,6 +753,26 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         dispatch_group_notify(group, dispatch_get_main_queue(), ^{
             completion(firstError ? nil : allAudio, firstError);
         });
+    };
+    if (self.usingFilen) [SGCLFilenClient.shared listFolder:folderID completion:received];
+    else [SGCLDriveClient.shared listFolder:folderID query:nil completion:received];
+}
+
+- (void)albumInfoTapped:(UIButton *)sender {
+    SGCLDriveCell *cell = (SGCLDriveCell *)sender.superview.superview;
+    NSString *album = cell.representedIdentifier;
+    NSString *folderID = cell.representedFolderID;
+    if (!folderID.length || self.usingFilen) return;
+    sender.enabled = NO;
+    [SGCLDriveClient.shared loadHistoryForFolder:folderID completion:^(NSString *markdown, NSError *error) {
+        sender.enabled = YES;
+        if (error) { [self showError:error]; return; }
+        SGCLHistoryViewController *content = [SGCLHistoryViewController new];
+        content.historyMarkdown = markdown.length ? markdown : @"No history.md was found in this Drive album folder.";
+        UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:content];
+        content.title = album.length ? album : @"Album Information";
+        navigation.modalPresentationStyle = UIModalPresentationPageSheet;
+        [self presentViewController:navigation animated:YES completion:nil];
     }];
 }
 
@@ -642,7 +791,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
 - (void)confirmDownloadDriveAlbum:(SGCLDriveItem *)folder {
     NSString *albumName = folder.name ?: @"";
     UIAlertController *choice = [UIAlertController alertControllerWithTitle:albumName
-        message:@"Download every audio file in this Google Drive folder, including nested folders, and group the tracks under this album in CloudLocal?"
+        message:[NSString stringWithFormat:@"Download every audio file in this %@ folder, including nested folders, and group the tracks under this album in CloudLocal?", self.usingFilen ? @"Filen" : @"Google Drive"]
         preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     [choice addAction:[UIAlertAction actionWithTitle:@"Download Album" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -731,6 +880,7 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
         SGCLBrowserController *next = [SGCLBrowserController new];
         next.folderID = item.targetIdentifier.length ? item.targetIdentifier : item.identifier;
         next.folderName = item.name;
+        next.usingFilen = self.usingFilen;
         [self.navigationController pushViewController:next animated:YES];
         // viewDidLoad starts the request once the pushed controller is on screen.
         return;
@@ -762,12 +912,45 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
     [self.table reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
 }
 
+- (void)removeDownloadedSongsForAlbum:(NSString *)album {
+    if (!album.length) return;
+    NSArray<SGCLDriveItem *> *items = [SGCLDownloadManager.shared downloadedItems];
+    NSPredicate *belongs = [NSPredicate predicateWithBlock:^BOOL(SGCLDriveItem *item, NSDictionary *bindings) {
+        return [[SGCLAlbums.shared albumForIdentifier:item.identifier] isEqualToString:album]
+            && [SGCLDownloadManager.shared canRemoveDownloadedItem:item];
+    }];
+    NSArray<SGCLDriveItem *> *managedItems = [items filteredArrayUsingPredicate:belongs];
+    if (!managedItems.count) return;
+
+    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Remove downloaded songs?"
+        message:[NSString stringWithFormat:@"Remove all %lu downloaded %@ from “%@”? This only removes files managed by CloudLocal.",
+                 (unsigned long)managedItems.count, managedItems.count == 1 ? @"song" : @"songs", album]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Remove Songs" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        __block NSError *firstError = nil;
+        // removeDownloadedItem completes synchronously after its managed file operations.
+        for (SGCLDriveItem *item in managedItems) {
+            [SGCLDownloadManager.shared removeDownloadedItem:item completion:^(NSError *error) {
+                if (error && !firstError) firstError = error;
+            }];
+            if (firstError) break;
+        }
+        if (firstError) [self showError:firstError];
+        [self loadItems];
+    }]];
+    UIPopoverPresentationController *popover = confirm.popoverPresentationController;
+    if (popover) { popover.sourceView = self.view; popover.sourceRect = self.view.bounds; }
+    [self presentViewController:confirm animated:YES completion:nil];
+}
+
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (self.showingAlbums) {
         NSString *album = self.albumFolderNames[indexPath.row];
         if (!album.length) return nil;
         __weak typeof(self) weakSelf = self;
         BOOL hasDriveFolder = self.driveAlbumFoldersByName[album.lowercaseString] != nil;
+        NSUInteger trackCount = [self.albumTrackCounts[album] unsignedIntegerValue];
         BOOL active = [SGCLDownloadManager.shared isAlbumActive:album];
         UIContextualAction *toggle = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:(active ? @"Deactivate" : @"Activate") handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
             NSString *storedAlbum = [SGCLAlbums.shared createAlbumNamed:album];
@@ -778,7 +961,17 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
             completionHandler(error == nil);
         }];
         toggle.backgroundColor = active ? UIColor.systemOrangeColor : UIColor.systemGreenColor;
-        if (hasDriveFolder) return [UISwipeActionsConfiguration configurationWithActions:@[toggle]];
+        NSMutableArray<UIContextualAction *> *actions = [NSMutableArray array];
+        if (trackCount) {
+            UIContextualAction *removeSongs = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Remove Songs" handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
+                [weakSelf removeDownloadedSongsForAlbum:album];
+                completionHandler(YES);
+            }];
+            removeSongs.backgroundColor = UIColor.systemRedColor;
+            [actions addObject:removeSongs];
+        }
+        [actions addObject:toggle];
+        if (hasDriveFolder) return [UISwipeActionsConfiguration configurationWithActions:actions];
         UIContextualAction *removeAlbum = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Delete" handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
             NSError *restoreError = [SGCLDownloadManager.shared setAlbum:album active:YES];
             if (restoreError) {
@@ -790,7 +983,8 @@ static NSCache<NSString *, UIImage *> *SGCLArtworkCache(void) {
             [weakSelf showAlbumFolders:[SGCLDownloadManager.shared downloadedItems] driveFolders:weakSelf.driveAlbumFolders ?: @[]];
             completionHandler(YES);
         }];
-        return [UISwipeActionsConfiguration configurationWithActions:@[removeAlbum, toggle]];
+        [actions insertObject:removeAlbum atIndex:0];
+        return [UISwipeActionsConfiguration configurationWithActions:actions];
     }
     SGCLDriveItem *item = [self itemAtIndexPath:indexPath];
     if (!item || item.isFolder || ![SGCLDownloadManager.shared canRemoveDownloadedItem:item]) return nil;

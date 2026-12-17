@@ -3,6 +3,7 @@
 // draws nothing on Spotify's own screens, so it answers under either look.
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 
 @class SGCanvas, SGModRow, SPTPlayerTrack;
 
@@ -33,6 +34,8 @@ NSString *SGAnimatedArtworkKey(CGFloat *aspect);
 // `artwork` under `key` in a copy of `info`, everything else left as it stands. The lock screen
 // lyrics rewrite the dictionary on a timer, so the key is put back on every one that passes.
 NSDictionary *SGArtworkInInfo(NSDictionary *info, id artwork, NSString *key);
+// Still cover captured from Spotify's MPNowPlayingInfoCenter; fallback for local-file artwork in player views.
+UIImage *SGCurrentNowPlayingArtworkImage(void);
 // The rows for the Lock screen widget page; below iOS 26 one row reads out what is missing instead.
 NSArray<SGModRow *> *SGAnimatedArtworkRows(void);
 // A Sources row for the order under `key`, opening the page it is dragged in with `note` under the list.
