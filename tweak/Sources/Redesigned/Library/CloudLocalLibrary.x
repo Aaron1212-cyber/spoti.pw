@@ -25,8 +25,8 @@
     text.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     NSError *markdownError = nil;
     if (@available(iOS 15.0, *)) {
-        NSAttributedStringMarkdownParsingOptions options = {};
-        NSAttributedString *formatted = [[NSAttributedString alloc] initWithMarkdown:self.historyMarkdown ?: @""
+        NSAttributedStringMarkdownParsingOptions *options = [[NSAttributedStringMarkdownParsingOptions alloc] init];
+        NSAttributedString *formatted = [[NSAttributedString alloc] initWithMarkdownString:self.historyMarkdown ?: @""
             options:options baseURL:nil error:&markdownError];
         if (formatted) text.attributedText = formatted;
         else text.text = self.historyMarkdown ?: @"No album history was found.";
